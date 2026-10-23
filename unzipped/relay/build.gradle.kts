@@ -1,18 +1,13 @@
 plugins {
     id("java-library")
     kotlin("jvm")
-}
-
-group = "com.retrivedmods.wrelay"
-version = "1.0-SNAPSHOT"
-
-java {
-    toolchain {
-        languageVersion.set(JavaLanguageVersion.of(17))
+}    java {
+        toolchain {
+            languageVersion.set(JavaLanguageVersion.of(17))
+        }
     }
-}
 
-dependencies {
+    dependencies {
 
     testImplementation(libs.junit.jupiter.api)
     testRuntimeOnly(libs.junit.jupiter.engine)
