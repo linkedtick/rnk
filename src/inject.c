@@ -493,18 +493,24 @@ bool injectDll(uint32_t pid, const char* dllPath,
         return false;
     }
 
+    /* ---- imports ---- */
+    /* For EVERY import, use the remote stub to call LoadLibraryA and
+       GetProcAddress inside the target process. System DLLs share the same
+       base across processes, so remote GetProcAddress on kernel32's base
+       gives the correct remote address. The remote stub must call the
+       REMOTE GetProcAddress (not the local one). */
+    
+    /* Get the local addresses of LoadLibraryA and GetProcAddress.
+       These are called via the remote stub, so the stub executes them in
+       the TARGET process. The function addresses we pass are the LOCAL
+       addresses — but the stub calls them in the target, where they land
+       in the target's kernel32 (same base, same functions). */
     HMODULE k32 = GetModuleHandleA("kernel32.dll");
     uint64_t pLoadLibraryA = (uint64_t)(uintptr_t)GetProcAddress(k32, "LoadLibraryA");
     uint64_t pGetProcAddress = (uint64_t)(uintptr_t)GetProcAddress(k32, "GetProcAddress");
 
-    /* ---- imports ---- */
-    /* Strategy: resolve imports using the local process's kernel32 addresses.
-       System DLLs (kernel32, ntdll, user32, etc.) are mapped at the same
-       base in every process on the same machine, so their function addresses
-       are identical. For non-system DLLs, we use LoadLibraryA/GetProcAddress
-       via the remote stub (which operates inside the target). */
     const PeDir* id = &pe.dirs[PE_DIR_IMPORT];
-    uint32_t nDlls = 0, nFuncs = 0, nFail = 0, nLocal = 0;
+    uint32_t nDlls = 0, nFuncs = 0, nFail = 0;
     if (id->rva && id->rva < pe.sizeOfImage) {
         uint32_t descRva = id->rva;
         while (descRva + 20 <= pe.sizeOfImage) {
@@ -516,185 +522,62 @@ bool injectDll(uint32_t pid, const char* dllPath,
             if (nameRva >= pe.sizeOfImage) { nFail++; break; }
             const char* dllName = (const char*)(img + nameRva);
 
-            /* Check if this is a known system DLL — resolve locally */
-            bool isSystem = false;
-            if (_stricmp(dllName, "KERNEL32.dll") == 0 ||
-                _stricmp(dllName, "kernel32.dll") == 0) {
-                isSystem = true;
-            } else if (_stricmp(dllName, "NTDLL.dll") == 0 ||
-                       _stricmp(dllName, "ntdll.dll") == 0) {
-                isSystem = true;
-            } else if (_stricmp(dllName, "USER32.dll") == 0 ||
-                       _stricmp(dllName, "user32.dll") == 0) {
-                isSystem = true;
-            } else if (_stricmp(dllName, "msvcrt.dll") == 0 ||
-                       _stricmp(dllName, "msvcp140.dll") == 0 ||
-                       _stricmp(dllName, "vcruntime140.dll") == 0) {
-                isSystem = true;
-            } else if (_stricmp(dllName, "api-ms-win-core-winrt-string-l1-1-0.dll") == 0 ||
-                       _stricmp(dllName, "api-ms-win-core-winrt-l1-1-0.dll") == 0 ||
-                       _stricmp(dllName, "api-ms-win-crt-runtime-l1-1-0.dll") == 0 ||
-                       _stricmp(dllName, "api-ms-win-crt-heap-l1-1-0.dll") == 0 ||
-                       _stricmp(dllName, "api-ms-win-crt-convert-l1-1-0.dll") == 0 ||
-                       _stricmp(dllName, "api-ms-win-crt-string-l1-1-0.dll") == 0 ||
-                       _stricmp(dllName, "api-ms-win-crt-stdio-l1-1-0.dll") == 0 ||
-                       _stricmp(dllName, "api-ms-win-crt-locale-l1-1-0.dll") == 0 ||
-                       _stricmp(dllName, "api-ms-win-crt-math-l1-1-0.dll") == 0 ||
-                       _stricmp(dllName, "api-ms-win-crt-environment-l1-1-0.dll") == 0 ||
-                       _stricmp(dllName, "api-ms-win-crt-filesystem-l1-1-0.dll") == 0 ||
-                       _stricmp(dllName, "api-ms-win-crt-utility-l1-1-0.dll") == 0) {
-                isSystem = true;
-            } else if (_stricmp(dllName, "WINMM.dll") == 0 ||
-                       _stricmp(dllName, "winmm.dll") == 0) {
-                isSystem = true;
+            /* Use remote LoadLibraryA to get the DLL handle in the target */
+            bool dllOk = false;
+            uint64_t hMod = rcCall(&rc, pLoadLibraryA,
+                                   (uint64_t)(uintptr_t)base + nameRva, 0, 0, &dllOk);
+            if (!dllOk || !hMod) {
+                logLine(log, logCtx, "import: LoadLibraryA(%s) FAILED", dllName);
+                nFail++;
+                descRva += 20;
+                continue;
             }
+            nDlls++;
+            bool tOk = false;
 
-            if (isSystem) {
-                /* Resolve all functions from the local process's copy of this
-                   system DLL. System DLLs share the same image base across all
-                   processes on the same machine, so a local GetProcAddress gives
-                   the correct remote address. GetModuleHandleA returns NULL if
-                   the injector itself hasn't loaded it (e.g. MSVCP140.dll),
-                   so we fall back to walking the local module list. */
-                HMODULE localMod = GetModuleHandleA(dllName);
-                if (!localMod) {
-                    /* Walk local modules to find it */
-                    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE,
-                                                          (DWORD)GetCurrentProcessId());
-                    if (snap != INVALID_HANDLE_VALUE) {
-                        MODULEENTRY32 me;
-                        memset(&me, 0, sizeof(me));
-                        me.dwSize = sizeof(me);
-                        if (Module32First(snap, &me)) {
-                            do {
-                                if (_stricmp(me.szModule, dllName) == 0) {
-                                    localMod = me.hModule;
-                                    break;
-                                }
-                            } while (Module32Next(snap, &me));
-                        }
-                        CloseHandle(snap);
-                    }
-                }
-                if (!localMod) {
-                    logLine(log, logCtx,
-                            "import: cannot find local handle for %s — trying remote",
-                            dllName);
-                    /* fall through to remote resolution */
-                    isSystem = false;
-                }
-                if (!localMod) {
-                    logLine(log, logCtx,
-                            "import: cannot find local handle for %s — trying remote",
-                            dllName);
-                    isSystem = false;
-                }
-            }
-            if (isSystem) {
-                HMODULE localMod;
-                GetModuleHandleA(dllName);
+            uint32_t thunkRva = oftRva ? oftRva : ftRva;
+            uint32_t iatRva = ftRva;
+            while (thunkRva + 8 <= pe.sizeOfImage &&
+                   iatRva + 8 <= pe.sizeOfImage) {
+                uint64_t thunk;
+                memcpy(&thunk, img + thunkRva, 8);
+                if (thunk == 0) break;
 
-                uint32_t thunkRva = oftRva ? oftRva : ftRva;
-                uint32_t iatRva = ftRva;
-                while (thunkRva + 8 <= pe.sizeOfImage &&
-                       iatRva + 8 <= pe.sizeOfImage) {
-                    uint64_t thunk;
-                    memcpy(&thunk, img + thunkRva, 8);
-                    if (thunk == 0) break;
-
-                    uint64_t proc = 0;
-                    if (thunk & (1ULL << 63)) {
-                        /* import by ordinal — call GetProcAddress(addr_of_ordinal, 0)
-                           to get the function by ordinal from the local module */
-                        uint64_t ord = thunk & 0xFFFF;
-                        proc = (uint64_t)(uintptr_t)GetProcAddress(localMod,
-                                                   (LPCSTR)(uintptr_t)ord);
-                    } else {
-                        uint32_t ibnRva = (uint32_t)thunk;
-                        if (ibnRva + 2 >= pe.sizeOfImage) { nFail++; break; }
-                        const char* fname = (const char*)(img + ibnRva + 2);
-                        proc = (uint64_t)(uintptr_t)GetProcAddress(localMod,
-                                                   fname);
-                    }
-
-                    if (!proc) {
-                        const char* fname = "?";
-                        if (!(thunk & (1ULL << 63)) &&
-                            (uint32_t)thunk + 2 < pe.sizeOfImage)
-                            fname = (const char*)(img + (uint32_t)thunk + 2);
-                        logLine(log, logCtx,
-                                "import (local): %s!%s — not found in local process",
-                                dllName, fname);
-                        nFail++;
-                    } else {
-                        nFuncs++;
-                        nLocal++;
-                        memcpy(img + iatRva, &proc, 8);
-                        if (!WriteProcessMemory(hProc,
-                                (uint8_t*)base + iatRva, &proc, 8, NULL)) {
-                            nFail++;
-                        }
-                    }
-                    thunkRva += 8;
-                    iatRva += 8;
+                uint64_t proc = 0;
+                tOk = false;
+                if (thunk & (1ULL << 63)) {
+                    proc = rcCall(&rc, pGetProcAddress, hMod,
+                                  thunk & 0xFFFF, 0, &tOk);
+                } else {
+                    uint32_t ibnRva = (uint32_t)thunk;
+                    if (ibnRva + 2 >= pe.sizeOfImage) { nFail++; break; }
+                    proc = rcCall(&rc, pGetProcAddress, hMod,
+                                  (uint64_t)(uintptr_t)base + ibnRva, 0, &tOk);
                 }
-            } else {
-                /* Non-system DLL: use remote LoadLibraryA/GetProcAddress */
-                bool ok = false;
-                uint64_t hMod = rcCall(&rc, pLoadLibraryA,
-                                       (uint64_t)(uintptr_t)base + nameRva, 0, 0, &ok);
-                if (!ok || !hMod) {
-                    logLine(log, logCtx, "import: LoadLibraryA(%s) FAILED", dllName);
+                if (!tOk || !proc) {
+                    const char* fname = "?";
+                    if (!(thunk & (1ULL << 63)) &&
+                        (uint32_t)thunk + 2 < pe.sizeOfImage)
+                        fname = (const char*)(img + (uint32_t)thunk + 2);
+                    logLine(log, logCtx, "import: %s!%s unresolved",
+                            dllName, fname);
                     nFail++;
                 } else {
-                    nDlls++;
-                    uint32_t thunkRva = oftRva ? oftRva : ftRva;
-                    uint32_t iatRva = ftRva;
-                    while (thunkRva + 8 <= pe.sizeOfImage &&
-                           iatRva + 8 <= pe.sizeOfImage) {
-                        uint64_t thunk;
-                        memcpy(&thunk, img + thunkRva, 8);
-                        if (thunk == 0) break;
-
-                        uint64_t proc = 0;
-                        if (thunk & (1ULL << 63)) {
-                            proc = rcCall(&rc, pGetProcAddress, hMod,
-                                          thunk & 0xFFFF, 0, &ok);
-                        } else {
-                            uint32_t ibnRva = (uint32_t)thunk;
-                            if (ibnRva + 2 >= pe.sizeOfImage) { nFail++; break; }
-                            proc = rcCall(&rc, pGetProcAddress, hMod,
-                                          (uint64_t)(uintptr_t)base + ibnRva, 0, &ok);
-                        }
-                        if (!ok || !proc) {
-                            const char* fname = "?";
-                            if (!(thunk & (1ULL << 63)) &&
-                                (uint32_t)thunk + 2 < pe.sizeOfImage)
-                                fname = (const char*)(img + (uint32_t)thunk + 2);
-                            logLine(log, logCtx,
-                                    "import (remote): %s!%s unresolved",
-                                    dllName, fname);
-                            nFail++;
-                        } else {
-                            nFuncs++;
-                            memcpy(img + iatRva, &proc, 8);
-                            if (!WriteProcessMemory(hProc,
-                                    (uint8_t*)base + iatRva, &proc, 8, NULL)) {
-                                nFail++;
-                            }
-                        }
-                        thunkRva += 8;
-                        iatRva += 8;
+                    nFuncs++;
+                    memcpy(img + iatRva, &proc, 8);
+                    if (!WriteProcessMemory(hProc,
+                            (uint8_t*)base + iatRva, &proc, 8, NULL)) {
+                        nFail++;
                     }
                 }
+                thunkRva += 8;
+                iatRva += 8;
             }
             descRva += 20;
         }
     }
-    logLine(log, logCtx, "imports: %u DLLs, %u funcs (%u local, %u remote) resolved, %u failed",
-            nDlls, nFuncs, nLocal,
-            /* remote count = thunks processed via rcCall — not tracked separately */
-            nFail);
+    logLine(log, logCtx, "imports: %u DLLs, %u funcs resolved, %u failed",
+            nDlls, nFuncs, nFail);
     if (nFuncs == 0) {
         setErr(out, "import resolution failed: %u functions, 0 resolved", nFail);
         logLine(log, logCtx, "ERROR: %s", out->err);
