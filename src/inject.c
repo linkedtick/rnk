@@ -535,12 +535,35 @@ bool injectDll(uint32_t pid, const char* dllPath,
             if (nameRva >= pe.sizeOfImage) { nFail++; break; }
             const char* dllName = (const char*)(img + nameRva);
 
-            /* Write the DLL name string to target memory and pass REMOTE ptr */
+            /* Write the DLL name string to target memory and pass REMOTE ptr.
+               The name is already at base+nameRva in the target (from the mapped
+               image). Pass that remote pointer to LoadLibraryA. */
+            uint64_t nameRemote = (uint64_t)(uintptr_t)base + nameRva;
             bool dllOk = false;
-            /* The name string is already at base+nameRva in target memory.
-               Pass that remote pointer directly. */
-            uint64_t hMod = rcCall(&rc, pLoadLibraryA,
-                                   (uint64_t)(uintptr_t)base + nameRva, 0, 0, &dllOk);
+            uint64_t hMod = rcCall(&rc, pLoadLibraryA, nameRemote, 0, 0, &dllOk);
+            logLine(log, logCtx, "  LoadLibraryA(\"%s\") remote=%llu -> %s",
+                    dllName, (unsigned long long)hMod, dllOk ? "OK" : "FAIL");
+            if (!dllOk || !hMod) {
+                logLine(log, logCtx, "  LoadLibraryA(%s) failed — trying remote handle of kernel32",
+                        dllName);
+                /* LoadLibraryA didn't work. Try passing the address of the name
+                   string via a remote-allocated buffer. */
+                uint8_t* nameBuf = (uint8_t*)VirtualAllocEx(hProc, NULL, 256,
+                    MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+                if (nameBuf) {
+                    char nameCopy[256];
+                    strncpy(nameCopy, dllName, 255);
+                    nameCopy[255] = 0;
+                    SIZE_T written = 0;
+                    WriteProcessMemory(hProc, nameBuf, nameCopy,
+                                       (SIZE_T)strlen(nameCopy) + 1, &written);
+                    hMod = rcCall(&rc, pLoadLibraryA,
+                                  (uint64_t)(uintptr_t)nameBuf, 0, 0, &dllOk);
+                    VirtualFreeEx(hProc, nameBuf, 0, MEM_RELEASE);
+                    logLine(log, logCtx, "  LoadLibraryA(nameBuf) -> %s",
+                            dllOk ? "OK" : "FAIL");
+                }
+            }
             if (!dllOk || !hMod) {
                 logLine(log, logCtx, "import: LoadLibraryA(%s) FAILED", dllName);
                 nFail++;
@@ -576,8 +599,8 @@ bool injectDll(uint32_t pid, const char* dllPath,
                 } else {
                     uint32_t ibnRva = (uint32_t)thunk;
                     if (ibnRva + 2 >= pe.sizeOfImage) { nFail++; break; }
-                    /* The function name string is in our image at base+ibnRva.
-                       Pass the REMOTE pointer to that string. */
+                    /* Function name string is at base+ibnRva in target memory.
+                       Pass REMOTE pointer. */
                     uint64_t nameRemote = (uint64_t)(uintptr_t)base + ibnRva;
                     proc = rcCall(&rc, pGetProcAddress, hMod,
                                   nameRemote, 0, &tOk);
