@@ -370,14 +370,13 @@ bool injectDll(uint32_t pid, const char* dllPath,
         }
     }
 
-    /* ---- allocate at preferred base ---- */
+    /* ---- allocate at preferred base; fall back to any free address ---- */
     LPVOID base = VirtualAllocEx(hProc, (LPVOID)(uintptr_t)pe.imageBase,
                                  pe.sizeOfImage, MEM_COMMIT | MEM_RESERVE,
                                  PAGE_READWRITE);
-    if (base) {
-        logLine(log, logCtx, "allocated preferred base 0x%llX",
-                (unsigned long long)(uintptr_t)base);
-    } else {
+    if (!base) {
+        /* First allocation at preferred base failed — try a fresh random address
+           instead of reusing a partially-used region. */
         base = VirtualAllocEx(hProc, NULL, pe.sizeOfImage,
                               MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         if (!base) {
@@ -387,7 +386,11 @@ bool injectDll(uint32_t pid, const char* dllPath,
             free(fileBuf); CloseHandle(hProc);
             return false;
         }
-        logLine(log, logCtx, "preferred base busy -> 0x%llX (relocating)",
+        logLine(log, logCtx, "preferred base 0x%llX busy -> 0x%llX (reallocated)",
+                (unsigned long long)(uintptr_t)pe.imageBase,
+                (unsigned long long)(uintptr_t)base);
+    } else {
+        logLine(log, logCtx, "allocated preferred base 0x%llX",
                 (unsigned long long)(uintptr_t)base);
     }
     out->remoteBase = (uintptr_t)base;
@@ -547,26 +550,49 @@ bool injectDll(uint32_t pid, const char* dllPath,
             }
 
             if (isSystem) {
-                /* Resolve all functions from the local kernel32/base DLL
-                   mapping. System DLLs share the same base across processes,
-                   so GetProcAddress in the local process gives the correct
-                   remote address. */
-                HMODULE localMod = NULL;
-                if (_stricmp(dllName, "KERNEL32.dll") == 0 ||
-                    _stricmp(dllName, "kernel32.dll") == 0) {
-                    localMod = k32;
-                } else {
-                    /* For other system DLLs, get their local address */
-                    localMod = GetModuleHandleA(dllName);
-                    if (!localMod) {
-                        logLine(log, logCtx,
-                                "import: cannot get local handle for %s (system DLL)",
-                                dllName);
-                        nFail++;
-                        descRva += 20;
-                        continue;
+                /* Resolve all functions from the local process's copy of this
+                   system DLL. System DLLs share the same image base across all
+                   processes on the same machine, so a local GetProcAddress gives
+                   the correct remote address. GetModuleHandleA returns NULL if
+                   the injector itself hasn't loaded it (e.g. MSVCP140.dll),
+                   so we fall back to walking the local module list. */
+                HMODULE localMod = GetModuleHandleA(dllName);
+                if (!localMod) {
+                    /* Walk local modules to find it */
+                    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE,
+                                                          (DWORD)GetCurrentProcessId());
+                    if (snap != INVALID_HANDLE_VALUE) {
+                        MODULEENTRY32 me;
+                        memset(&me, 0, sizeof(me));
+                        me.dwSize = sizeof(me);
+                        if (Module32First(snap, &me)) {
+                            do {
+                                if (_stricmp(me.szModule, dllName) == 0) {
+                                    localMod = me.hModule;
+                                    break;
+                                }
+                            } while (Module32Next(snap, &me));
+                        }
+                        CloseHandle(snap);
                     }
                 }
+                if (!localMod) {
+                    logLine(log, logCtx,
+                            "import: cannot find local handle for %s — trying remote",
+                            dllName);
+                    /* fall through to remote resolution */
+                    isSystem = false;
+                }
+                if (!localMod) {
+                    logLine(log, logCtx,
+                            "import: cannot find local handle for %s — trying remote",
+                            dllName);
+                    isSystem = false;
+                }
+            }
+            if (isSystem) {
+                HMODULE localMod;
+                GetModuleHandleA(dllName);
 
                 uint32_t thunkRva = oftRva ? oftRva : ftRva;
                 uint32_t iatRva = ftRva;
