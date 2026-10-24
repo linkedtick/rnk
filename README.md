@@ -1,80 +1,82 @@
-# Minecraft Bedrock Injector (Codebuff prototype)
+# RNK - Minecraft Bedrock Injector
 
-A Windows x86_64 .exe that:
+A Windows x64 tool that loads a user-selected DLL into Minecraft Bedrock
+(`Minecraft.Windows.exe`) or any other 64-bit process.
 
-1. **Detects CPU features** – uses CPUID to check if the processor supports AVX,
-   and if SSE4.2 is available.
+## Status
 
-2. **Shows a window** with the detection results and simple usage instructions.
+Working:
 
-3. **AVX → SSE4.2 translation scaffold** – if AVX is detected (but SSE4.2 is
-   also present), the tool notes that an AVX‑to‑SSE4.2 translation pass is
-   available in the code but not fully wired into the UI yet.
+- CPU feature detection (CPUID + XGETBV) shown in the UI.
+- Process discovery through a Toolhelp32 snapshot.
+- x64 DLL validation (DOS/NT headers, machine type, DLL flag).
+- Injection via `VirtualAllocEx` + `WriteProcessMemory` +
+  `CreateRemoteThread(LoadLibraryW)`.
+- Win32 UI with DLL picker, manual PID entry, auto-detect, and a log.
 
-4. **Injection placeholder** – a "Inject" button is present that currently
-   shows a message box explaining the scaffold status. A full manual‑map
-   PE injector (like Fate Injector) would require complete PE parsing, import
-   address table patching, and runtime relocation — that logic is intentionally
-   kept as a scaffold/stub in this prototype.
+Not implemented yet:
 
-## How it works
+- **Manual-map injection.** The remote thread relies on the Windows loader, so
+  the DLL and its dependencies must be loadable by the target.
+- **AVX -> SSE4.2 translation.** `src/avx.cpp` is still a scaffold, is not part
+  of the build, and does not currently compile. A DLL that executes AVX code
+  will crash on a CPU without usable AVX.
+- 32-bit (WOW64) targets, and anything that blocks remote threads or arbitrary
+  DLL loads (for example UWP/AppContainer or protected processes). Such cases
+  produce an error dialog; bypassing them is out of scope.
 
-- On launch the program runs `CPUID` leaf 1 to read `ECX[28]` (AVX) and
-  `ECX[20]` (SSE4.2).
-- The results are displayed in the window header.
-- The "Load DLL" button opens a file picker for a Minecraft Bedrock DLL.
-- The "Inject" button currently just shows a status dialog; the full
-  injection pipeline (PE scanning, AVX→SSE4.2 rewriting, manual‑map injection)
-  is under active development.
+## Layout
 
-## Known limits / honest disclosure
-
-- **No actual injection yet** – this is a prototype skeleton. Real injection
-  would require full PE parsing, NtWriteVirtualMemory / NtCreateThreadEx,
-  IAT patching, and relocation handling.
-- **AVX→SSE4.2 translation** – the core disassembly and translation logic
-  exists in `src/avx.cpp` / `src/avx.h` (HDE64 disassembler + conservative
-  allowlist of translatable opcodes). The translation pass can rewrite
-  2‑operand AVX instructions to their SSE4.2 equivalents in‑place, preserving
-  total instruction length so branch targets stay valid. However, this prototype
-  does not yet integrate that pass into the injector UI.
-- **CPU requirement** – the tool runs on any x64 CPU; the AVX→SSE4.2
-  translation is only relevant on CPUs that lack AVX but have SSE4.2, or when
-  you want to run AVX‑optimized code on older hardware. If your CPU supports
-  AVX natively, the translation is unnecessary.
-- **Bedrock DLL compatibility** – the injector does not yet parse or validate
-  the specific structure of Minecraft Bedrock edition DLLs. Selecting a DLL
-  currently just stores the path for future use.
+- `src/main.c` - Win32 UI and CPU feature display.
+- `src/inject.c`, `src/inject.h` - process lookup, DLL validation, injection.
+- `src/avx.cpp`, `src/avx.h`, `src/hde/` - future AVX translation work, not
+  compiled by the current build.
+- `src/resource.h`, `src/resource.rc` - unused menu/dialog definitions kept for
+  possible future use.
+- `build.bat` - MSVC build script; output goes to `build\rnk.exe`.
 
 ## Building
 
-This project was cross-compiled using the Zig C compiler:
+Requires Visual Studio Build Tools with the "Desktop development with C++"
+workload. From a normal command prompt:
 
 ```
-zig cc -target x86_64-windows -O2 src/main.c -o minecraft_injector.exe \
-  -luser32 -lkernel32 -lgdi32 -lcomdlg32
+build.bat
 ```
 
-The source tree contains:
+The script locates Visual Studio with `vswhere`, initializes the x64 MSVC
+environment, and compiles `src\main.c` and `src\inject.c`.
 
-- `src/main.c` – Minimal Win32 skeleton (window, message loop, detection,
-  placeholder injection)
-- `src/avx.h` / `src/avx.c` – CPU detection + AVX scan / AVX→SSE4.2
-  translation implementation (conservative allowlist-based)
-- `src/hde/hde64.h` / `src/hde/hde64.c` – HDE64 x64 disassembler (vendored
-  from MinHook, BSD‑2‑Clause)
-- `src/resource.h` / `src/resource.rc` – Window menu resources (hand‑compiled,
-  not processed by `rc.exe`)
+The historical `minecraft_injector.exe` and `.pdb` at the repository root were
+built from the earlier scaffold. They are not produced by this build and do not
+reflect the current source; use `build\rnk.exe`.
 
-## Download
+## Usage
 
-The prebuilt `minecraft_injector.exe` is at the project root. It was built
-on an ARM64 Linux host and is a valid Windows x86_64 PE32+ executable.
+1. Start Minecraft (or the x64 target process).
+2. Run `build\rnk.exe`.
+3. Click **Browse...** and select a 64-bit DLL.
+4. Leave **Target PID** blank to auto-detect `Minecraft.Windows.exe`, or enter a
+   PID manually. **Auto-detect** fills in the current Minecraft PID.
+5. Click **Inject DLL**. The log records the result and a message box reports
+   success or the specific failure.
 
-## Future improvements (not included in this build)
+Use only DLLs you trust. The tool does not validate what the DLL does; its
+`DllMain` runs inside the target process with that process's privileges.
 
-- Full manual‑map PE injection with relocation and IAT patching
-- Complete AVX→SSE4.2 translation integrated into the injection flow
-- Bedrock DLL structure parsing and validation
-- Support for x86 (32‑bit) targets
-- Command‑line mode for automation
+## How injection works
+
+1. Validate the selected file is a PE32+ DLL for `IMAGE_FILE_MACHINE_AMD64`.
+2. Open the target with `PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION |
+   PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION`, after best-effort enabling of
+   `SeDebugPrivilege`.
+3. Reject WOW64 targets.
+4. Write the absolute DLL path into the target with `VirtualAllocEx` and
+   `WriteProcessMemory`.
+5. Run `LoadLibraryW` in the target with `CreateRemoteThread`.
+6. Treat a zero remote-thread exit code as a load failure and report it.
+
+## Credits
+
+- `src/hde/` - HDE64 x64 length disassembler, vendored from MinHook
+  (BSD-2-Clause).
