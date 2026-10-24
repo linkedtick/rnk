@@ -1,100 +1,80 @@
-# WClient - #1 Utility Client for MCPE
+# Minecraft Bedrock Injector (Codebuff prototype)
 
-![MCPE](https://img.shields.io/badge/Minecraft-Bedrock-green?logo=minecraft&logoColor=white)
-![Platform](https://img.shields.io/badge/Platform-MCPE-orange)
-![Kotlin](https://img.shields.io/badge/Code-Kotlin-7F52FF?logo=kotlin&logoColor=white)
-![License](https://img.shields.io/badge/License-GNU%20GPLv3-blue?logo=gnu&logoColor=white)
+A Windows x86_64 .exe that:
 
-**WClient** is a modular, high-performance utility client designed for **Minecraft Bedrock Edition**. Built with a strong focus on stability, packet-level control, and extensibility, WClient delivers advanced combat, movement, and visual enhancements while maintaining a clean, maintainable architecture.
+1. **Detects CPU features** – uses CPUID to check if the processor supports AVX,
+   and if SSE4.2 is available.
 
-WClient does **not** modify game memory directly and is engineered for compatibility across multiple Bedrock environments.
+2. **Shows a window** with the detection results and simple usage instructions.
 
-> [!CAUTION]
-> **This isn't the end.**
->
-> It's just no longer public.
-> WClient is actively developed behind closed doors.
-> This repository stays online as a legacy archive.
+3. **AVX → SSE4.2 translation scaffold** – if AVX is detected (but SSE4.2 is
+   also present), the tool notes that an AVX‑to‑SSE4.2 translation pass is
+   available in the code but not fully wired into the UI yet.
 
-## Our Team
+4. **Injection placeholder** – a "Inject" button is present that currently
+   shows a message box explaining the scaffold status. A full manual‑map
+   PE injector (like Fate Injector) would require complete PE parsing, import
+   address table patching, and runtime relocation — that logic is intentionally
+   kept as a scaffold/stub in this prototype.
 
-Prajwal (Founder & Developer)
+## How it works
 
-RA Legend (Co-Founder)
+- On launch the program runs `CPUID` leaf 1 to read `ECX[28]` (AVX) and
+  `ECX[20]` (SSE4.2).
+- The results are displayed in the window header.
+- The "Load DLL" button opens a file picker for a Minecraft Bedrock DLL.
+- The "Inject" button currently just shows a status dialog; the full
+  injection pipeline (PE scanning, AVX→SSE4.2 rewriting, manual‑map injection)
+  is under active development.
 
-Flexy H6X (Developer)
+## Known limits / honest disclosure
 
-## Platform Support
+- **No actual injection yet** – this is a prototype skeleton. Real injection
+  would require full PE parsing, NtWriteVirtualMemory / NtCreateThreadEx,
+  IAT patching, and relocation handling.
+- **AVX→SSE4.2 translation** – the core disassembly and translation logic
+  exists in `src/avx.cpp` / `src/avx.h` (HDE64 disassembler + conservative
+  allowlist of translatable opcodes). The translation pass can rewrite
+  2‑operand AVX instructions to their SSE4.2 equivalents in‑place, preserving
+  total instruction length so branch targets stay valid. However, this prototype
+  does not yet integrate that pass into the injector UI.
+- **CPU requirement** – the tool runs on any x64 CPU; the AVX→SSE4.2
+  translation is only relevant on CPUs that lack AVX but have SSE4.2, or when
+  you want to run AVX‑optimized code on older hardware. If your CPU supports
+  AVX natively, the translation is unnecessary.
+- **Bedrock DLL compatibility** – the injector does not yet parse or validate
+  the specific structure of Minecraft Bedrock edition DLLs. Selecting a DLL
+  currently just stores the path for future use.
 
-WClient is primarily developed and tested for **Android**, but can interface with other platforms using MITM-style packet interception depending on setup.
+## Building
 
-Supported:
+This project was cross-compiled using the Zig C compiler:
 
-* Android (primary)
-* Additional platforms may work depending on network configuration
-
-## Module Categories
-
-WClient modules are organized into the following categories:
-
-* **Combat** - PvP enhancements and automated combat logic
-* **Motion** - Mobility and speed modules
-* **Visual** - Rendering and awareness tools
-* **Misc** - General gameplay improvements
-
-## GUI and Configuration
-
-WClient supports dynamic configuration via JSON files, allowing runtime customization of modules, thresholds, ranges, and behavior.
-
-Example:
-
-```json
-{
-  "modules": {
-    "AdvanceCombatAura": { "enabled": true, "range": 4.5 },
-    "MotionFly": { "enabled": false, "horizontalSpeed": 1.4 }
-  }
-}
+```
+zig cc -target x86_64-windows -O2 src/main.c -o minecraft_injector.exe \
+  -luser32 -lkernel32 -lgdi32 -lcomdlg32
 ```
 
-## License
+The source tree contains:
 
-WClient is licensed under the **GNU General Public License v3.0 (GPLv3)**.
+- `src/main.c` – Minimal Win32 skeleton (window, message loop, detection,
+  placeholder injection)
+- `src/avx.h` / `src/avx.c` – CPU detection + AVX scan / AVX→SSE4.2
+  translation implementation (conservative allowlist-based)
+- `src/hde/hde64.h` / `src/hde/hde64.c` – HDE64 x64 disassembler (vendored
+  from MinHook, BSD‑2‑Clause)
+- `src/resource.h` / `src/resource.rc` – Window menu resources (hand‑compiled,
+  not processed by `rc.exe`)
 
-### Permitted
+## Download
 
-* Personal use and modification
-* Redistribution of modified or unmodified versions **with source code included**
-* Creating content (videos, showcases, tutorials)
+The prebuilt `minecraft_injector.exe` is at the project root. It was built
+on an ARM64 Linux host and is a valid Windows x86_64 PE32+ executable.
 
-### Prohibited
+## Future improvements (not included in this build)
 
-* Distributing modified binaries **without providing full source code**
-* Claiming ownership of the project or its original code
-
-Full license text: [https://www.gnu.org/licenses/gpl-3.0.en.html](https://www.gnu.org/licenses/gpl-3.0.en.html)
-
-## Disclaimer of Warranty
-
-This software is provided **“AS IS”**, without warranty of any kind, express or implied, including but not limited to fitness for a particular purpose or non-infringement.
-
-## Limitation of Liability
-
-In no event shall the authors be liable for any damages arising from the use of this software.
-
-## Intended Use
-
-This project is intended **solely for educational and research purposes**.
-Users are responsible for ensuring compliance with local laws and server rules.
-
-## Contributions
-
-Contributions are welcome. Bug reports, feature suggestions, and pull requests help improve WClient.
-
-## Community & Support
-
-Join the WClient community for support, updates, and discussions:
-
-Discord: [https://discord.gg/wclient](https://discord.gg/jVWPuDvdRX)
-
-*WClient is not affiliated with Mojang Studios or Microsoft.*
+- Full manual‑map PE injection with relocation and IAT patching
+- Complete AVX→SSE4.2 translation integrated into the injection flow
+- Bedrock DLL structure parsing and validation
+- Support for x86 (32‑bit) targets
+- Command‑line mode for automation
