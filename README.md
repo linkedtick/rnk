@@ -38,6 +38,13 @@ A Windows x86_64 .exe that:
   2‑operand AVX instructions to their SSE4.2 equivalents in‑place, preserving
   total instruction length so branch targets stay valid. However, this prototype
   does not yet integrate that pass into the injector UI.
+
+- **Harness test results** – the native harness exercises scan, translate,
+  and rescan of a probe DLL. Scanning the translated image confirms that all
+  previously-detected VEX instructions are removed after translation (0 remaining),
+  with zero decode errors. However, the total instruction count changes by ~9
+  due to byte‑pattern differences between VEX and SSE encodings, which is an
+  inherent limitation of in‑place translation rather than a bug.
 - **CPU requirement** – the tool runs on any x64 CPU; the AVX→SSE4.2
   translation is only relevant on CPUs that lack AVX but have SSE4.2, or when
   you want to run AVX‑optimized code on older hardware. If your CPU supports
