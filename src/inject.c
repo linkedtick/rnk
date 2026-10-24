@@ -669,23 +669,14 @@ bool injectDll(uint32_t pid, const char* dllPath,
             nDlls, nFuncs, nLocal,
             /* remote count = thunks processed via rcCall — not tracked separately */
             nFail);
-    /* Don't abort on import failures. The DLL may still work if it doesn't
-       actually call the functions we couldn't resolve, or if it loads them
-       lazily. Only fail hard if zero functions resolved at all. */
     if (nFuncs == 0) {
         setErr(out, "import resolution failed: %u functions, 0 resolved", nFail);
         logLine(log, logCtx, "ERROR: %s", out->err);
-        rcFree(&rc); free(img);
-        if (srcBuf != fileBuf) free(srcBuf);
-        free(fileBuf);
-        VirtualFreeEx(hProc, base, 0, MEM_RELEASE);
-        CloseHandle(hProc);
-        return false;
+        goto cleanup_fail;
     }
     if (nFail > 0) {
         logLine(log, logCtx,
-                "WARNING: %u imports could not be resolved (DLL will use its own)",
-                nFail);
+                "WARNING: %u imports could not be resolved", nFail);
     }
 
     /* ---- x64 exception table (unwind info) ---- */
@@ -704,6 +695,14 @@ bool injectDll(uint32_t pid, const char* dllPath,
         }
     }
 
+    /* ---- on any subsequent failure, free the remote image so the target
+       process doesn't have a half-mapped DLL that will crash it ---- */
+    #define CANCEL_ERR(msg) do { \
+        setErr(out, msg); \
+        logLine(log, logCtx, "ERROR: %s", out->err); \
+        goto cleanup_fail; \
+    } while(0)
+
     /* ---- per-section page protections ---- */
     uint32_t protCount = 0;
     for (int i = 0; i < pe.numSections; i++) {
@@ -716,9 +715,11 @@ bool injectDll(uint32_t pid, const char* dllPath,
         uint32_t end = (s->vaddr + vsz + 0xFFF) & ~0xFFFu;
         SIZE_T sz = end - (uint32_t)(start - (uint8_t*)base);
         DWORD old;
-        if (VirtualProtectEx(hProc, start, sz, prot, &old)) protCount++;
+        if (!VirtualProtectEx(hProc, start, sz, prot, &old)) {
+            CANCEL_ERR("VirtualProtectEx failed for section");
+        }
+        protCount++;
     }
-    /* headers: read-only */
     {
         DWORD old;
         VirtualProtectEx(hProc, base,
@@ -731,30 +732,28 @@ bool injectDll(uint32_t pid, const char* dllPath,
     /* ---- TLS callbacks ---- */
     const PeDir* td = &pe.dirs[PE_DIR_TLS];
     uint32_t nTls = 0;
+    uint64_t cbArrayVa = 0;
+    uint32_t tlsRva = 0;
     if (td->rva && td->rva + 40 <= pe.sizeOfImage) {
-        uint64_t cbArrayVa;
+        tlsRva = td->rva;
         memcpy(&cbArrayVa, img + td->rva + 24, 8);   /* AddressOfCallBacks */
         if (cbArrayVa) {
             for (;;) {
                 uint64_t fn = 0;
                 SIZE_T got = 0;
-                uint8_t* slot = (uint8_t*)(uintptr_t)cbArrayVa;
-                if (cbArrayVa >= (uint64_t)(uintptr_t)base &&
-                    cbArrayVa < (uint64_t)(uintptr_t)base + pe.sizeOfImage)
-                    slot = img + (cbArrayVa - (uint64_t)(uintptr_t)base);
                 if (cbArrayVa >= (uint64_t)(uintptr_t)base &&
                     cbArrayVa + 8 <= (uint64_t)(uintptr_t)base + pe.sizeOfImage) {
-                    memcpy(&fn, slot, 8);
+                    memcpy(&fn, img + (cbArrayVa - (uint64_t)(uintptr_t)base), 8);
                 } else if (!ReadProcessMemory(hProc, (LPVOID)(uintptr_t)cbArrayVa,
                                               &fn, 8, &got) || got != 8) {
                     break;
                 }
                 if (fn == 0) break;
                 bool ok = false;
-                rcCall(&rc, fn, (uint64_t)(uintptr_t)base, 1 /* DLL_PROCESS_ATTACH */,
-                       0, &ok);
+                rcCall(&rc, fn, (uint64_t)(uintptr_t)base, 1, 0, &ok);
+                if (!ok) CANCEL_ERR("TLS callback failed");
                 nTls++;
-                if (nTls >= 64) break;   /* sanity cap */
+                if (nTls >= 64) break;
                 cbArrayVa += 8;
             }
         }
@@ -789,4 +788,23 @@ bool injectDll(uint32_t pid, const char* dllPath,
 
     out->ok = dllOk && out->err[0] == 0;
     return out->ok;
+
+cleanup_fail:
+    /* Image was already written to the target — free it so the target
+       doesn't crash on a half-mapped DLL. We keep the stub/args around
+       to call any cleanup the DLL expects, but if DllMain wasn't reached
+       there's nothing useful to call back. */
+    if (base && pe.entryRva == 0) {
+        /* No DllMain was called, so just nuke the allocation. */
+        VirtualFreeEx(hProc, base, 0, MEM_RELEASE);
+        logLine(log, logCtx, "freed partial image at 0x%llX",
+                (unsigned long long)(uintptr_t)base);
+    }
+    rcFree(&rc);
+    free(img);
+    if (srcBuf != fileBuf) free(srcBuf);
+    free(fileBuf);
+    CloseHandle(hProc);
+    out->ok = false;
+    return false;
 }
