@@ -68,7 +68,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_COMMAND: {
         int wmId = LOWORD(wParam);
         switch (wmId) {
-        case 1001: { /* Load DLL */
+        case 201: { /* Load DLL */
             OPENFILENAME ofn;
             char szFile[MAX_PATH] = {};
             ZeroMemory(&ofn, sizeof(ofn));
@@ -84,7 +84,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             break;
         }
-        case 1002: { /* Inject */
+        case 202: { /* Inject */
             if (dllPath[0]) {
                 /* Scaffold: in a full build we would parse PE, do AVX->SSE4.2 translation,
                    then manual‑map inject. For now just report. */
