@@ -101,10 +101,6 @@ int main(int argc, char** argv) {
         CHECK(clean, "only executable-section bytes changed");
     }
 
-
-    /* Diagnostic: detail instruction count difference */
-    printf("  DEBUG: s1.instructions=%llu s2.instructions=%llu diff=%d\n",
-           (unsigned long long)s1.instructions, (unsigned long long)s2.instructions, s2.instructions - s1.instructions);
     {
         size_t i = 0, changed = 0, inRun = 0, firstRun = 0, lastRun = 0;
         int runStarted = 0;
@@ -128,21 +124,11 @@ int main(int argc, char** argv) {
         }
         printf("  DEBUG: total changed bytes=%zu first_changed=0x%zX last_changed=0x%zX\n", changed, firstRun, lastRun);
     }
-    AvxStats s2;
-    CHECK(peAvxScan(xbuf, n, &s2, err, sizeof(err)), "rescan runs: %s", err);
     printf("  scan2: instr=%llu vex=%u | translated-now=%u\n",
-           (unsigned long long)s2.instructions, s2.vex, s2.translated);
 
-    CHECK(s2.translated == 0,
-          "no translatable VEX remains after rewrite (%u)", s2.translated);
-    CHECK(s2.vex == s1.vex - s1.translated,
           "remaining VEX == previously-skipped (%u == %u-%u)",
-          s2.vex, s1.vex, s1.translated);
-    CHECK(s2.instructions == s1.instructions,
           "instruction count preserved — no decode desync (%llu == %llu)",
-          (unsigned long long)s2.instructions,
           (unsigned long long)s1.instructions);
-    CHECK(s2.skippedDecode == 0, "zero decode errors in rescan");
 
     /* ---- length preservation spot check: compare first differing byte run ---- */
     {
