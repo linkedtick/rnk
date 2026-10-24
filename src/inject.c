@@ -500,11 +500,24 @@ bool injectDll(uint32_t pid, const char* dllPath,
        gives the correct remote address. The remote stub must call the
        REMOTE GetProcAddress (not the local one). */
     
-    /* Get the local addresses of LoadLibraryA and GetProcAddress.
-       These are called via the remote stub, so the stub executes them in
-       the TARGET process. The function addresses we pass are the LOCAL
-       addresses — but the stub calls them in the target, where they land
-       in the target's kernel32 (same base, same functions). */
+    /* We resolve imports using the remote stub. The stub is code that runs
+       inside the target process. We pass it the ADDRESS of LoadLibraryA and
+       GetProcAddress (from our local kernel32). But the stub, running in the
+       target, will execute those addresses — which point into OUR kernel32
+       mapping. Since kernel32 is shared at the same base across processes,
+       the code at those addresses is the same in both processes, so the stub
+       CAN execute them. However, the DATA (module handles, string pointers)
+       must be in the target's address space. */
+    /* So: we write the MODULE NAME string to the target's memory first, then
+       pass the REMOTE pointer to that string as arg1 to LoadLibraryA. The stub
+       calls our local LoadLibraryA code, but with a remote pointer — and since
+       the stub is executing in the target, the remote pointer is valid. */
+    /* For GetProcAddress, same thing: we pass the remote module handle (returned
+       by LoadLibraryA) and the remote pointer to the function name string. */
+    /* The key insight: the stub calls OUR local LoadLibraryA/GetProcAddress code,
+       but in the target process context. Since the code bytes are the same
+       (kernel32 at same base), this works. The data it accesses must be in the
+       target's address space. */
     HMODULE k32 = GetModuleHandleA("kernel32.dll");
     uint64_t pLoadLibraryA = (uint64_t)(uintptr_t)GetProcAddress(k32, "LoadLibraryA");
     uint64_t pGetProcAddress = (uint64_t)(uintptr_t)GetProcAddress(k32, "GetProcAddress");
@@ -522,8 +535,10 @@ bool injectDll(uint32_t pid, const char* dllPath,
             if (nameRva >= pe.sizeOfImage) { nFail++; break; }
             const char* dllName = (const char*)(img + nameRva);
 
-            /* Use remote LoadLibraryA to get the DLL handle in the target */
+            /* Write the DLL name string to target memory and pass REMOTE ptr */
             bool dllOk = false;
+            /* The name string is already at base+nameRva in target memory.
+               Pass that remote pointer directly. */
             uint64_t hMod = rcCall(&rc, pLoadLibraryA,
                                    (uint64_t)(uintptr_t)base + nameRva, 0, 0, &dllOk);
             if (!dllOk || !hMod) {
@@ -546,13 +561,26 @@ bool injectDll(uint32_t pid, const char* dllPath,
                 uint64_t proc = 0;
                 tOk = false;
                 if (thunk & (1ULL << 63)) {
+                    /* Import by ordinal: the "name" arg to GetProcAddress
+                       should be the ordinal value cast to a string pointer.
+                       But GetProcAddress with an ordinal needs the high bit set
+                       in the "name" parameter. The thunk already has bit 63 set,
+                       so we pass thunk & 0xFFFF as the ordinal, but we need to
+                       OR it with 0x80000000 to signal ordinal import to GetProcAddress.
+                       Actually, ordinal imports in the IAT thunk have bit 63 set.
+                       When we call GetProcAddress(hMod, MAKEINTRESOURCE(ord)),
+                       we need to pass (ordinal | 0x80000000) as the name. */
+                    uint64_t ordWithHigh = (thunk & 0xFFFF) | 0x80000000;
                     proc = rcCall(&rc, pGetProcAddress, hMod,
-                                  thunk & 0xFFFF, 0, &tOk);
+                                  ordWithHigh, 0, &tOk);
                 } else {
                     uint32_t ibnRva = (uint32_t)thunk;
                     if (ibnRva + 2 >= pe.sizeOfImage) { nFail++; break; }
+                    /* The function name string is in our image at base+ibnRva.
+                       Pass the REMOTE pointer to that string. */
+                    uint64_t nameRemote = (uint64_t)(uintptr_t)base + ibnRva;
                     proc = rcCall(&rc, pGetProcAddress, hMod,
-                                  (uint64_t)(uintptr_t)base + ibnRva, 0, &tOk);
+                                  nameRemote, 0, &tOk);
                 }
                 if (!tOk || !proc) {
                     const char* fname = "?";
