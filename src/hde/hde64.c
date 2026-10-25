@@ -352,18 +352,24 @@ no_lock_error:
             uint8_t *table_end;
             if (map0f) {
                 ht = hde64_table + DELTA_OP2_ONLY_MEM;
-                table_end = ht + sizeof(hde64_table) - DELTA_OP2_ONLY_MEM;
+                table_end = hde64_table + sizeof(hde64_table);
             } else {
                 ht = hde64_table + DELTA_OP_ONLY_MEM;
-                table_end = ht + DELTA_OP_ONLY_MEM - DELTA_OP_ONLY_MEM;
+                table_end = ht + DELTA_OP2_ONLY_MEM - DELTA_OP_ONLY_MEM;
             }
-            for (; ht != table_end; ht += 2)
-                if (*ht++ == opcode) {
-                    if ((*ht++ & mand) && !((*ht << m_reg) & 0x80))
-                        goto error_operand;
-                    else
-                        break;
-                }
+            /* The entries are scanned in 3-byte steps, but this table is not
+            * padded to a stride multiple. Use an ordered bound so the walk
+            * stops at the end instead of running off into unmapped memory. */
+            for (; ht < table_end; ht += 2) {
+                if (*ht++ != opcode)
+                    continue;
+                if (ht >= table_end)
+                    break;
+                if ((*ht++ & mand) && !((*ht << m_reg) & 0x80))
+                    goto error_operand;
+                else
+                    break;
+            }
             goto no_error_operand;
         } else if (map0f) {
             switch (opcode) {

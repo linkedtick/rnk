@@ -1,12 +1,12 @@
 #include <windows.h>
 #include <commdlg.h>
-#include <intrin.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
 #include <wchar.h>
 
 #include "inject.h"
+#include "avx.h"
 
 #define APP_TITLE L"RNK Injector"
 #define WINDOW_CLASS L"RnkInjectorWindow"
@@ -22,13 +22,6 @@
 #define CLIENT_WIDTH 460
 #define CLIENT_HEIGHT 260
 
-typedef struct CpuFeatures {
-    int sse42;
-    int avx_hardware;
-    int avx_os;
-    int avx2;
-} CpuFeatures;
-
 static HWND g_dll_edit;
 static HWND g_pid_edit;
 static HWND g_log;
@@ -36,34 +29,6 @@ static HWND g_inject_button;
 static HFONT g_ui_font;
 static HFONT g_title_font;
 static int g_avx_usable;
-
-static CpuFeatures detect_cpu(void) {
-    CpuFeatures features = {0};
-    int regs[4] = {0};
-    int max_leaf;
-    unsigned __int64 xcr0 = 0;
-
-    __cpuid(regs, 0);
-    max_leaf = regs[0];
-    if (max_leaf < 1) {
-        return features;
-    }
-
-    __cpuid(regs, 1);
-    features.sse42 = (regs[2] >> 20) & 1;
-    features.avx_hardware = (regs[2] >> 28) & 1;
-    if ((regs[2] >> 27) & 1) {
-        xcr0 = _xgetbv(0);
-        features.avx_os = (xcr0 & 0x6) == 0x6;
-    }
-
-    if (max_leaf >= 7) {
-        __cpuidex(regs, 7, 0);
-        features.avx2 = features.avx_hardware && features.avx_os && ((regs[1] >> 5) & 1);
-    }
-
-    return features;
-}
 
 static DWORD find_minecraft(void) {
     static const wchar_t* names[] = {
@@ -154,14 +119,41 @@ static void browse_for_dll(HWND hwnd) {
     }
 }
 
+static void report_dll_scan(const wchar_t* path) {
+    RnkAvxInfo avx;
+    wchar_t scan_error[512];
+
+    if (!rnk_scan_avx_file(path, &avx, scan_error, ARRAYSIZE(scan_error))) {
+        log_line(L"AVX scan skipped: %ls", scan_error);
+        return;
+    }
+
+    if (avx.total == 0) {
+        log_line(L"AVX scan: no VEX/EVEX/XOP instructions in executable sections.");
+    } else {
+        log_line(L"AVX scan: %lu instruction(s) - %lu XMM VEX, %lu YMM VEX, %lu EVEX "
+                 L"(%lu ZMM), %lu XOP. First at RVA 0x%lX.",
+                 (unsigned long)avx.total, (unsigned long)avx.vex128,
+                 (unsigned long)avx.vex256, (unsigned long)avx.evex,
+                 (unsigned long)avx.evex512, (unsigned long)avx.xop,
+                 (unsigned long)avx.first_rva);
+    }
+
+    if (avx.total != 0 && !g_avx_usable) {
+        log_line(L"Note: this CPU has no usable AVX. The DLL is loaded unchanged and is never "
+                 L"rewritten; clients that choose SIMD code at runtime stay on their SSE path.");
+    }
+}
+
 static void inject_now(HWND hwnd) {
     wchar_t dll_path[MAX_PATH * 4] = L"";
     wchar_t pid_text[32] = L"";
-    wchar_t error[1024];
+    wchar_t error[4096];
     wchar_t* end = NULL;
     unsigned long parsed_pid;
     DWORD pid = 0;
     BOOL ok;
+    RnkInjectInfo info;
 
     GetWindowTextW(g_dll_edit, dll_path, ARRAYSIZE(dll_path));
     trim_in_place(dll_path);
@@ -169,6 +161,8 @@ static void inject_now(HWND hwnd) {
         MessageBoxW(hwnd, L"Select a DLL first.", APP_TITLE, MB_OK | MB_ICONWARNING);
         return;
     }
+
+    report_dll_scan(dll_path);
 
     GetWindowTextW(g_pid_edit, pid_text, ARRAYSIZE(pid_text));
     trim_in_place(pid_text);
@@ -205,16 +199,27 @@ static void inject_now(HWND hwnd) {
     EnableWindow(g_inject_button, FALSE);
     UpdateWindow(hwnd);
 
-    ok = rnk_inject_dll(pid, dll_path, error, ARRAYSIZE(error));
+    ok = rnk_inject_dll(pid, dll_path, &info, error, ARRAYSIZE(error));
 
     EnableWindow(g_inject_button, TRUE);
     SetWindowTextW(g_inject_button, L"Inject DLL");
-    log_line(ok ? L"OK: %ls" : L"ERROR: %ls", error);
 
-    if (ok && !g_avx_usable) {
-        log_line(L"Note: this CPU has no usable AVX. AVX-using DLLs will still fail until the "
-                 L"AVX->SSE4.2 translation is implemented.");
+    if (info.packaged && info.package_family[0] != L'\0') {
+        log_line(L"Target package: %ls", info.package_family);
     }
+    if (info.acl_granted) {
+        log_line(L"Granted ALL APPLICATION PACKAGES read+execute on the DLL.");
+    } else if (info.acl_already_present) {
+        log_line(L"DLL already grants read+execute to ALL APPLICATION PACKAGES.");
+    } else if (info.acl_attempted && info.acl_error != 0) {
+        log_line(L"Warning: could not grant AppContainer access to the DLL (error %lu).",
+                 (unsigned long)info.acl_error);
+    }
+    if (!ok && info.remote_error != 0) {
+        log_line(L"Remote LoadLibraryExW error: %lu", (unsigned long)info.remote_error);
+    }
+
+    log_line(ok ? L"OK: %ls" : L"ERROR: %ls", error);
 
     MessageBoxW(hwnd, error, ok ? L"Injection succeeded" : L"Injection failed",
                 MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONERROR));
@@ -232,7 +237,7 @@ static HWND create_control(HWND parent, HINSTANCE instance, const wchar_t* class
 }
 
 static BOOL create_controls(HWND hwnd, HINSTANCE instance) {
-    CpuFeatures cpu;
+    RnkCpuFeatures cpu;
     wchar_t cpu_text[256];
     HWND title;
 
@@ -249,12 +254,12 @@ static BOOL create_controls(HWND hwnd, HINSTANCE instance) {
         SendMessageW(title, WM_SETFONT, (WPARAM)g_title_font, TRUE);
     }
 
-    cpu = detect_cpu();
-    g_avx_usable = cpu.avx_hardware && cpu.avx_os;
+    cpu = rnk_detect_cpu();
+    g_avx_usable = cpu.avx_os;
     swprintf_s(cpu_text, ARRAYSIZE(cpu_text),
                L"CPU: SSE4.2 %ls   |   AVX %ls   |   AVX2 %ls",
                cpu.sse42 ? L"YES" : L"NO",
-               g_avx_usable ? L"YES" : (cpu.avx_hardware ? L"NOT ENABLED BY OS" : L"NO"),
+               g_avx_usable ? L"YES" : (cpu.avx ? L"NOT ENABLED BY OS" : L"NO"),
                cpu.avx2 ? L"YES" : L"NO");
     create_control(hwnd, instance, L"STATIC", cpu_text, WS_CHILD | WS_VISIBLE, 0, 16, 40, 428,
                    18, IDC_CPU);
@@ -294,8 +299,8 @@ static BOOL create_controls(HWND hwnd, HINSTANCE instance) {
 
     log_line(L"Ready. Select a DLL, then click Inject.");
     if (!g_avx_usable) {
-        log_line(L"This CPU does not expose usable AVX. DLLs that execute AVX code will crash "
-                 L"until the translation pass is implemented.");
+        log_line(L"This CPU does not expose usable AVX. DLLs are loaded unchanged; AVX code is "
+                 L"never rewritten to SSE.");
     }
     detect_minecraft_target();
 

@@ -1,33 +1,42 @@
 #pragma once
+
+#include <windows.h>
 #include <stdint.h>
-#include <stdbool.h>
-#include <string.h>
 
-/* CPU features returned by detectCpu() */
-struct CpuFeatures {
-    bool sse42;
-    bool osxsave;
-    bool avx;
-    bool avxOs;
-    bool avx2;
-    bool avx512f;
-};
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-/* Opaque PE info returned by parsePe(); caller frees nothing. */
-struct PeInfo;
+typedef struct RnkCpuFeatures {
+    BOOL sse42;
+    BOOL osxsave;
+    BOOL avx;
+    BOOL avx_os;
+    BOOL avx2;
+    BOOL avx512f;
+} RnkCpuFeatures;
 
-/* Detect SSE/AVX support via CPUID + XGETBV. */
-struct CpuFeatures detectCpu(void);
+typedef struct RnkAvxInfo {
+    uint32_t instructions;  /* instructions walked in executable sections */
+    uint32_t vex128;        /* VEX-encoded, 128-bit vectors */
+    uint32_t vex256;        /* VEX-encoded, 256-bit vectors (YMM) */
+    uint32_t evex;          /* EVEX-encoded instructions */
+    uint32_t evex512;       /* EVEX with 512-bit vectors (ZMM) */
+    uint32_t xop;           /* AMD XOP instructions */
+    uint32_t total;         /* all of the above together */
+    uint32_t first_rva;     /* RVA of the first AVX-family instruction */
+    BOOL have_first;
+} RnkAvxInfo;
 
-/* Parse a PE image from memory. Returns true on success; caller fills outPe. */
-bool parsePe(const uint8_t* data, size_t n, struct PeInfo* out);
+/* CPUID + XGETBV feature detection for this machine. */
+RnkCpuFeatures rnk_detect_cpu(void);
 
-/* Scan an x64 PE for AVX/EVEX/XOP usage. fills stats outPe. */
-void peAvxScan(const uint8_t* pe, size_t n, struct AvxStats* out);
+/* Walks the executable sections of an x64 PE and counts AVX-family
+   instructions. Returns FALSE only when the file cannot be opened or is not
+   a readable PE; *info is always cleared first. */
+BOOL rnk_scan_avx_file(const wchar_t* path, RnkAvxInfo* info, wchar_t* error,
+                       size_t error_cch);
 
-/* Try to translate every translatable AVX instr to SSE4.2 in-place.
-   Returns true on success; applied is filled with counts; why[0] set on failure. */
-bool peAvxTranslate(uint8_t* pe, size_t n, struct AvxStats* applied, char* why, size_t whyMax);
-
-/* Free any heap allocations made by parsePe (if any). */
-void freePe(struct PeInfo* p);
+#ifdef __cplusplus
+}
+#endif

@@ -24,7 +24,7 @@ if not exist "%ROOT%build" mkdir "%ROOT%build"
 pushd "%ROOT%"
 
 cl /nologo /W4 /O2 /utf-8 /DUNICODE /D_UNICODE ^
-    src\main.c src\inject.c ^
+    src\main.c src\inject.c src\avx.c src\hde\hde64.c ^
     /Fe:build\rnk.exe ^
     /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comdlg32.lib advapi32.lib
 
