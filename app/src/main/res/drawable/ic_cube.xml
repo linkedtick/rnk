@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="?attr/colorControlNormal">
+    <!-- Isometric block (Minecraft-inspired) -->
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M12,3.2L19,7.2 12,11.2 5,7.2z"
+        android:fillType="evenOdd" />
+    <path
+        android:fillColor="@android:color/white"
+        android:fillType="evenOdd"
+        android:fillAlpha="0.72"
+        android:pathData="M5,7.2L12,11.2 12,19.2 5,15.2z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:fillType="evenOdd"
+        android:fillAlpha="0.48"
+        android:pathData="M19,7.2L19,15.2 12,19.2 12,11.2z" />
+</vector>

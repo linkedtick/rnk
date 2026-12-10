@@ -1,6 +1,28 @@
+# Gradle
+.gradle/
 build/
-*.obj
-*.pdb
-*.ilk
-*.exp
-*.lib
+!gradle/wrapper/gradle-wrapper.jar
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+local.properties
+
+# Kotlin
+*.kotlin_module
+
+# Rust
+rust-engine/target/
+**/Cargo.lock.bak
+
+# OS noise
+.DS_Store
+Thumbs.db
+
+# Signing material (never commit real keystores)
+*.keystore
+*.jks
+!debug.keystore

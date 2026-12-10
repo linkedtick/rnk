@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Declares resource symbols that library bytecode (appcompat / material) references
+  but that were not present in the bundled AAR copies. IDs here flow into the
+  generated R classes so library code resolves them at runtime.
+-->
+<resources>
+    <bool name="abc_allow_stacked_button_bar">true</bool>
+
+    <attr name="animate_relativeTo" format="reference|string" />
+
+    <!-- Aliases for drawables normally shipped by appcompat-resources. -->
+    <drawable name="abc_ic_star_black_16dp">@drawable/br_ic_star</drawable>
+    <drawable name="abc_ic_star_black_36dp">@drawable/br_ic_star</drawable>
+    <drawable name="abc_ic_star_black_48dp">@drawable/br_ic_star</drawable>
+    <drawable name="abc_ic_star_half_black_16dp">@drawable/br_ic_star</drawable>
+    <drawable name="abc_ic_star_half_black_36dp">@drawable/br_ic_star</drawable>
+    <drawable name="abc_ic_star_half_black_48dp">@drawable/br_ic_star</drawable>
+    <drawable name="abc_text_select_handle_left_mtrl">@drawable/br_ic_text_handle</drawable>
+    <drawable name="abc_text_select_handle_middle_mtrl">@drawable/br_ic_text_handle</drawable>
+    <drawable name="abc_text_select_handle_right_mtrl">@drawable/br_ic_text_handle</drawable>
+    <drawable name="abc_text_select_handle_left_mtrl_dark">@drawable/br_ic_text_handle</drawable>
+    <drawable name="abc_text_select_handle_middle_mtrl_dark">@drawable/br_ic_text_handle</drawable>
+    <drawable name="abc_text_select_handle_right_mtrl_dark">@drawable/br_ic_text_handle</drawable>
+    <drawable name="abc_text_select_handle_left_mtrl_light">@drawable/br_ic_text_handle</drawable>
+    <drawable name="abc_text_select_handle_middle_mtrl_light">@drawable/br_ic_text_handle</drawable>
+    <drawable name="abc_text_select_handle_right_mtrl_light">@drawable/br_ic_text_handle</drawable>
+</resources>

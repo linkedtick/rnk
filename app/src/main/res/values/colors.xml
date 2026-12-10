@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Core surfaces: dark charcoal, never pure black by default. -->
+    <color name="background">#0D1014</color>
+    <color name="background_deep">#0A0C10</color>
+    <color name="surface">#141920</color>
+    <color name="surface_variant">#1A2029</color>
+    <color name="surface_high">#212834</color>
+    <color name="card_stroke">#242C38</color>
+    <color name="outline_soft">#2E3745</color>
+    <color name="divider">#1F2530</color>
+
+    <!-- Typography -->
+    <color name="text_primary">#E9EDF5</color>
+    <color name="text_secondary">#9BA7B8</color>
+    <color name="text_tertiary">#6B7688</color>
+    <color name="text_on_accent">#FFFFFF</color>
+
+    <!-- Accent: restrained blue -->
+    <color name="accent_blue">#4D8EFF</color>
+    <color name="accent_blue_pressed">#3F7BE0</color>
+    <color name="accent_blue_surface">#16233B</color>
+    <color name="accent_blue_stroke">#2A4B85</color>
+
+    <!-- Status palette -->
+    <color name="status_success">#3DDC97</color>
+    <color name="status_success_surface">#11291F</color>
+    <color name="status_warning">#FFB454</color>
+    <color name="status_warning_surface">#2C2313</color>
+    <color name="status_error">#FF6B6B</color>
+    <color name="status_error_surface">#2C171A</color>
+    <color name="status_idle">#7A8496</color>
+    <color name="status_idle_surface">#1B212B</color>
+
+    <!-- Navigation -->
+    <color name="nav_bar">#10141B</color>
+    <color name="nav_item">#8A94A6</color>
+    <color name="nav_item_active">#7FB0FF</color>
+
+    <!-- Banner: muted block-landscape palette -->
+    <color name="banner_sky_top">#111A2B</color>
+    <color name="banner_sky_bottom">#1A2334</color>
+    <color name="banner_hill_far">#1E2A3D</color>
+    <color name="banner_hill_mid">#25374A</color>
+    <color name="banner_grass">#3F7A46</color>
+    <color name="banner_grass_dark">#2F5F36</color>
+    <color name="banner_dirt">#6B4C31</color>
+    <color name="banner_stone">#5A6270</color>
+    <color name="banner_stone_dark">#49505C</color>
+    <color name="banner_water">#27507A</color>
+    <color name="banner_tower">#39435414</color>
+    <color name="banner_tree_trunk">#4A3726</color>
+    <color name="banner_tree_leaves">#2E5D3A</color>
+    <color name="banner_star">#C9D6F2</color>
+
+    <!-- Misc -->
+    <color name="launcher_bg">#0D1014</color>
+    <color name="banner_chip_bg">#1FFFFFFF</color>
+    <color name="banner_chip_stroke">#33FFFFFF</color>
+    <color name="scrim">#66000000</color>
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+</resources>

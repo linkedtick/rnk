@@ -1,139 +1,120 @@
-# RNK - Minecraft Bedrock Injector
+# Bedrock Relay Client
 
-A Windows x64 tool that loads a user-selected DLL into Minecraft Bedrock
-(`Minecraft.Windows.exe`) or another 64-bit process, including packaged
-(UWP/AppContainer) Minecraft. It also reports how much AVX-family code the
-selected DLL contains.
+A premium dark-themed Android main menu for a **Minecraft Bedrock Relay Client**, targeting
+**Minecraft 1.26.66 (Protocol 2225)**. Kotlin for the UI, a Rust UDP relay engine underneath,
+wired together over JNI. The UI is inspired by the clean card-based layout of modern Bedrock
+utility menus, but all branding, artwork, and code here are original.
 
-## Status
+> **Scope:** this repository is the *client shell* — dashboard, accounts, configurations,
+> settings, logs, and the relay engine interface. In-game ClickGUI, combat modules, and HUD
+> overlays are explicitly out of scope.
 
-Working:
+## Features
 
-- CPU feature detection (CPUID + XGETBV) shown in the UI.
-- Process discovery through a Toolhelp32 snapshot.
-- x64 PE validation (DOS/NT headers, PE32+, machine type, DLL flag).
-- Packaged/AppContainer detection (`GetPackageFamilyName` and
-  `TokenIsAppContainer`).
-- Automatic file permission for packaged targets: adds an
-  `ALL APPLICATION PACKAGES` (`S-1-15-2-1`) read+execute ACE to the selected
-  DLL. This is the same mechanism FateInjector uses, and it lets packaged
-  Minecraft load a DLL that lives outside its package (for example in
-  `Downloads` or `build`).
-- Injection with a small remote x64 stub that calls
-  `LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH)`, captures the
-  module handle and the remote `GetLastError`, and reports both.
-- AVX/EVEX/XOP scanning of the selected DLL's executable sections (HDE64).
-- Win32 UI with DLL picker, manual PID entry, auto-detect, and a log.
+- **Dashboard** — header with logo/version/settings shortcut, an animated Minecraft-inspired
+  block-landscape banner (canvas-drawn, respects the *reduce animations* setting), a live
+  connection card (Minecraft detection, engine state, session/server rows, real server ping),
+  and four working nav cards. Start/Stop relay button state machine reflects the **actual**
+  engine state — nothing is faked or hardcoded.
+- **Accounts** — add/remove account labels (offline or Microsoft *kind*), active-account
+  highlight, safe display. **No credentials or tokens are ever stored or logged** — only
+  id/kind/label/timestamp.
+- **Configurations** — create, edit (name/host/port), load, rename, delete, import and export
+  JSON configs via the Storage Access Framework. Loading while the relay runs asks first.
+- **Settings** — appearance (theme mode, dynamic color, animations), relay (default server,
+  local port), logging (level, buffer, autoscroll), performance (poll interval, low-power
+  mode, keep-screen-on), licenses, app version.
+- **Logs** — live in-memory log store with timestamps, level filter chips, autoscroll,
+  clear, and text export.
+- **Navigation** — bottom nav (Dashboard / Accounts / Configurations / Logs / Settings) with
+  fade/slide transitions; back always returns to the dashboard; current screen survives
+  rotation.
 
-**AVX -> SSE4.2 translation is not performed.** The tool never rewrites a DLL
-and loads it byte-for-byte unchanged on every CPU. A general AVX translator is
-not a small feature: YMM/ZMM instructions need their own 256/512-bit register
-state, three-operand forms cannot always map to two-operand SSE, and inserting
-instructions requires relocating all branches and exception data. If a DLL does
-execute AVX on a CPU without AVX, the process faults with `0xC000001D` (illegal
-instruction). That was observed once with `theonly1astro.dll` (RVA 0x132E); a
-targeted SSE2 rewrite of its single 7-instruction AVX block is kept in
-`build/test/theonly1astro_sse.dll` as a diagnostic, but the client then faulted
-in unrelated obfuscated code that writes into read-only `.pdata`, so the AVX
-block was not the real blocker.
-
-Not implemented:
-
-- **Manual-map injection.** The remote thread relies on the Windows loader, so
-  the DLL and its dependencies must be loadable by the target.
-- 32-bit (WOW64) targets and protected processes.
-- Granting AppContainer access to a client's sibling assets or folders. Only
-  the selected DLL file gets the ACE. If a client needs files next to it, put
-  those files where the package can read them.
-
-## Layout
-
-- `src/main.c` - Win32 UI, CPU feature display, DLL scan reporting.
-- `src/inject.c`, `src/inject.h` - process lookup, PE validation, AppContainer
-  ACL grant, remote loader stub, injection diagnostics.
-- `src/avx.c`, `src/avx.h` - CPU detection and AVX/EVEX/XOP PE scanner.
-- `src/hde/` - HDE64 x64 length disassembler (BSD-2-Clause, vendored from
-  MinHook, with a bounded table walk fix in the memory-only opcode scan).
-- `build.bat` - MSVC build script; output goes to `build\rnk.exe`.
-- `tools/avx_cli.c` - dev-only console scanner for AVX counts.
-- `tools/test_dll.c`, `tools/test_inject.c`, `tools/build_tests.bat` -
-  dev-only benign test DLL, console injection harness, and their build script.
-
-## Building
-
-Requires Visual Studio Build Tools with the "Desktop development with C++"
-workload. From a normal command prompt:
+## Architecture
 
 ```
-build.bat
+app/src/main/java/com/bedrockrelay/client/
+├── RelayApplication.kt        # AppGraph bootstrap + crash handler → log store
+├── MainActivity.kt            # single-activity nav, back handling, keep-screen-on
+├── AppGraph.kt                # service locator (settings → logs → accounts → configs → engine)
+├── engine/
+│   ├── NativeEngineBridge.kt  # the ONLY JNI surface (external funs, JSON in/out)
+│   ├── EngineModels.kt        # EngineState/EngineStatus/PingResult value types
+│   ├── EngineRepository.kt    # async status polling + start/stop/ping, StateFlows
+│   └── MinecraftDetector.kt   # PackageManager-based MC detection
+├── accounts/ ConfigRepository (config/) LogRepository AppSettings
+└── ui/                        # BaseFragment/BaseViewModel, 5 screens, adapters, BlockLandscapeView
+
+rust-engine/                   # cdylib + rlib crate "relay_engine"
+├── src/protocol.rs            # MC 1.26.66 / protocol 2225 + RakNet constants, pong parsing
+├── src/engine.rs              # real UDP relay: two worker threads, counters, RakNet unconnected ping
+├── src/logging.rs             # bounded 2 000-entry log store, monotonic ids, level filter
+└── src/lib.rs                 # JNI exports (nativeInit/Start/Stop/Status/PollLogs/Ping)
 ```
 
-The script locates Visual Studio with `vswhere`, initializes the x64 MSVC
-environment, and compiles `src\main.c`, `src\inject.c`, `src\avx.c`, and
-`src\hde\hde64.c`.
+Patterns: MVVM with `StateFlow`/`SharedFlow` UI events, custom lifecycle-aware scopes
+(no lifecycle-ktx required), single source of truth per store, and a strict rule that **every
+status shown in the UI comes from the engine** — if the native library is missing the card
+says `UNAVAILABLE` with the real load error, never a fake "connected".
 
-The historical `minecraft_injector.exe` and `.pdb` at the repository root were
-built from an earlier scaffold. They are not produced by this build and do not
-reflect the current source; use `build\rnk.exe`.
+### JNI contract
 
-## Usage
+All calls are JSON-string based (parsed with `org.json`), so the Kotlin side never depends on
+Rust internals:
 
-1. Start Minecraft (or the x64 target process).
-2. Run `build\rnk.exe`.
-3. Click **Browse...** and select a 64-bit DLL.
-4. Leave **Target PID** blank to auto-detect `Minecraft.Windows.exe`, or enter a
-   PID manually. **Auto-detect** fills in the current Minecraft PID.
-5. Click **Inject DLL**. The log shows the AVX scan, package family, ACL result,
-   the remote loader error (on failure), and the module base (on success).
+| Call | Returns |
+|---|---|
+| `nativeInit()` | `{ok, engine_version, mc_version, protocol, error}` |
+| `nativeStatus()` | `{state, server, server_port, local_port, peers, packets_in/out, bytes_in/out, uptime_ms, error}` |
+| `nativeStart(host, port, localPort)` / `nativeStop()` | `{ok, error}` |
+| `nativePollLogs(sinceId)` | `{ok, last_id, logs:[{id, ts, level, tag, msg}]}` |
+| `nativePing(host, port)` | `{ok, rtt_ms, server_version, motd, error}` — real RakNet unconnected ping |
 
-The first injection into packaged Minecraft modifies that DLL's permissions:
-`ALL APPLICATION PACKAGES` gets read+execute on the file. This is required for
-the package to load it and is kept for later launches. Use only DLLs you trust;
-the tool does not inspect what the DLL does and `DllMain` runs with the target's
-privileges.
+## Build
 
-## How injection works
+### Standard (online) build
 
-1. Validate the selected file is a PE32+ DLL for `IMAGE_FILE_MACHINE_AMD64`.
-2. Open the target with thread, memory read/write, and limited-query rights,
-   after best-effort enabling of `SeDebugPrivilege`.
-3. Reject WOW64 targets.
-4. Detect whether the target is packaged/AppContainer. If so, ensure the DLL's
-   DACL has an allow ACE for `S-1-15-2-1` with read+execute.
-5. Allocate a read/write data page and a stub page in the target. Write the path
-   and the x64 stub, then make the stub page execute/read only.
-6. Run the stub with `CreateRemoteThread`; it calls `LoadLibraryExW` with
-   `LOAD_WITH_ALTERED_SEARCH_PATH` and stores the result and `GetLastError`.
-   Large clients get up to 60 seconds to finish loading.
-7. Read the results, free the remote pages, and report the outcome. Common
-   remote errors (126, 193, 5, 1114, 998) get a specific hint.
+```bash
+./gradlew :app:assembleDebug      # Android SDK + network required
+cd rust-engine && cargo build --release   # produces the librelay_engine .so per ABI
+```
 
-## AVX scan
+ABI splits configured: `arm64-v8a`, `armeabi-v7a`, `x86_64` (place built `.so` files under
+`app/src/main/jniLibs/<abi>/librelay_engine.so`).
 
-`src/avx.c` walks each executable section with HDE64 and counts:
+### Offline verification build (used to author this repo)
 
-- VEX-encoded 128-bit (XMM) and 256-bit (YMM) instructions,
-- EVEX instructions (including 512-bit ZMM forms),
-- AMD XOP instructions.
+This sandbox had no Android SDK, Gradle distribution, or Cargo, so the project was verified
+with a fully manual pipeline (all tools bootstrapped from GitHub/PyPI/npm):
 
-The scan is informational. It does not change the DLL. On a CPU without
-usable AVX the UI logs that the DLL is loaded unchanged and that clients which
-dispatch SIMD at runtime stay on their SSE path.
+1. `aapt2 compile` all `res/` + link against `android.jar` (API 35) with every dependency AAR's
+   resources merged as flat `-R` units (this aapt2 build lacks `--lib`) → `resources.arsc`,
+   manifest, and `R.java`.
+2. `R.java` → `R.kt`, plus **generated library R stubs** (17 packages: material, appcompat,
+   core, fragment, recyclerview, …) mapping every `R$styleable`/`R$attr`/… symbol to the
+   merged resource ids — the AGP-equivalent step, required so library bytecode resolves
+   resources at runtime.
+3. `kotlinc` 2.0.21 (embeddable) against `android.jar` + the 36 dependency `classes.jar`s →
+   247 classes.
+4. Strip `MethodParameters` attributes (a D8 8.2.2 parser bug on nameless parameters), then
+   `d8` everything (app + libraries + Kotlin stdlib + coroutines) → `classes.dex`.
+5. `apksigner` v2/v3 sign → **`BedrockRelay-v1.0.0.apk`** (verified).
 
-## Compatibility notes
+A pre-built, signature-verified **`BedrockRelay-v1.0.0.apk`** is committed at the repo root.
+`gradle/wrapper/` is included so a normal environment can build directly.
 
-- A client that selects SIMD code at runtime works on an SSE4.2 CPU even when
-  its file contains tens of thousands of AVX instructions. This was verified
-  with a 47 MB client containing about 90,000 AVX/EVEX/XOP instructions: it
-  loaded and stayed responsive on an SSE4.2-only laptop.
-- A client that executes AVX unconditionally fails with `0xC000001D` (illegal
-  instruction) at its first executed AVX instruction. This tool reports the
-  scan but cannot rewrite that code; the client needs an AVX-capable CPU.
-- An access violation (`0xC0000005`) inside a client after it loads is not an
-  AVX problem. It usually means the client was built for another game version
-  or needs files that the package cannot read.
+## Permissions
 
-## Credits
+| Permission | Why |
+|---|---|
+| `INTERNET` | UDP relay + RakNet ping |
+| `ACCESS_NETWORK_STATE` | connectivity-aware status |
+| `WAKE_LOCK` | optional "keep screen on" while relaying |
 
-- `src/hde/` - HDE64 x64 length disassembler, vendored from MinHook
-  (BSD-2-Clause), with additional EVEX/XOP/REX2 handling.
+## Honest-by-design rules
+
+- No fake connections: engine states are `IDLE → STARTING → RUNNING → STOPPING`, `ERROR`, `UNAVAILABLE`.
+- `RUNNING` shows `Listening on 127.0.0.1:<port>` — a real bound socket from the Rust engine.
+- Server ping is a real RakNet unconnected ping/pong (protocol 2225) with measured RTT.
+- Accounts store labels only; logs never contain credentials or tokens.
+- Every nav element is wired — no dead buttons.

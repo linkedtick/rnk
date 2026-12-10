@@ -1,0 +1,219 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bedrock Relay</string>
+    <string name="app_tagline">Bedrock Relay Client</string>
+
+    <!-- Header -->
+    <string name="header_version_label">Minecraft %1$s</string>
+    <string name="header_settings">Settings</string>
+
+    <!-- Banner -->
+    <string name="banner_title">BEDROCK RELAY</string>
+    <string name="banner_subtitle">Minecraft Bedrock client · Protocol 2225</string>
+    <string name="banner_version_chip">Minecraft 1.26.66</string>
+    <string name="banner_protocol_chip">Protocol 2225</string>
+
+    <!-- Connection card -->
+    <string name="connection_title">Connection</string>
+    <string name="row_minecraft">Minecraft</string>
+    <string name="row_engine">Relay engine</string>
+    <string name="row_session">Session</string>
+    <string name="row_server">Server</string>
+    <string name="value_not_detected">Not installed</string>
+    <string name="value_detected">Detected · %1$s</string>
+    <string name="value_engine_init">Initializing…</string>
+    <string name="value_engine_unavailable">Engine unavailable</string>
+    <string name="value_engine_idle">Ready</string>
+    <string name="value_engine_starting">Starting…</string>
+    <string name="value_engine_running">Listening on 127.0.0.1:%1$d</string>
+    <string name="value_engine_stopping">Stopping…</string>
+    <string name="value_engine_error">Engine error</string>
+    <string name="value_session_idle">Idle</string>
+    <string name="value_session_active">Relay active · %1$s packets</string>
+    <string name="value_session_waiting">Waiting for Minecraft</string>
+    <string name="value_server_unset">No server configured</string>
+    <string name="value_server_format">%1$s:%2$d</string>
+    <string name="btn_start_relay">Start Relay</string>
+    <string name="btn_stop_relay">Stop Relay</string>
+    <string name="btn_ping">Ping</string>
+    <string name="ping_result_ok">Reachable · %1$d ms</string>
+    <string name="ping_result_fail">Unreachable</string>
+    <string name="ping_idle">Not checked</string>
+
+    <!-- Quick access -->
+    <string name="quick_access">Quick access</string>
+    <string name="nav_accounts">Accounts</string>
+    <string name="nav_accounts_desc">Manage Minecraft accounts</string>
+    <string name="nav_configs">Configurations</string>
+    <string name="nav_configs_desc">Save and load relay setups</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_settings_desc">Appearance, relay, logging</string>
+    <string name="nav_logs">Logs</string>
+    <string name="nav_logs_desc">Engine output and events</string>
+
+    <!-- Navigation -->
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_item_accounts">Accounts</string>
+    <string name="nav_item_configs">Configs</string>
+    <string name="nav_item_logs">Logs</string>
+    <string name="nav_item_settings">Settings</string>
+
+    <!-- Accounts -->
+    <string name="accounts_title">Accounts</string>
+    <string name="accounts_subtitle">Minecraft accounts used for relay sessions</string>
+    <string name="accounts_empty_title">No accounts yet</string>
+    <string name="accounts_empty_body">Add a Minecraft account to identify relay sessions.</string>
+    <string name="accounts_add">Add account</string>
+    <string name="accounts_add_title">Add account</string>
+    <string name="accounts_label_hint">Gamertag or local label</string>
+    <string name="accounts_kind_label">Account type</string>
+    <string name="accounts_kind_msa">Microsoft</string>
+    <string name="accounts_kind_offline">Offline</string>
+    <string name="accounts_remove">Remove</string>
+    <string name="accounts_remove_confirm">Remove %1$s? This only removes it from this device.</string>
+    <string name="accounts_active">Selected</string>
+    <string name="accounts_select">Select</string>
+    <string name="accounts_status_selected">Selected for relay sessions</string>
+    <string name="accounts_status_engine">Relay active</string>
+    <string name="accounts_status_idle">Not selected</string>
+    <string name="accounts_error_empty">Enter a gamertag or label</string>
+    <string name="accounts_count">%1$d accounts</string>
+    <string name="accounts_count_sub">%1$s · added %2$s</string>
+
+    <!-- Configurations -->
+    <string name="configs_title">Configurations</string>
+    <string name="configs_subtitle">Server and relay presets</string>
+    <string name="configs_empty_title">No configurations</string>
+    <string name="configs_empty_body">Create a configuration with a server address to get started.</string>
+    <string name="configs_create">New configuration</string>
+    <string name="configs_edit_title">Edit configuration</string>
+    <string name="configs_field_name">Configuration name</string>
+    <string name="configs_field_host">Server address</string>
+    <string name="configs_field_port">Server port</string>
+    <string name="configs_field_local_port">Local relay port</string>
+    <string name="configs_error_name">Enter a name</string>
+    <string name="configs_error_host">Enter a server address</string>
+    <string name="configs_error_port">Port must be 1–65535</string>
+    <string name="configs_load">Load</string>
+    <string name="configs_rename">Rename</string>
+    <string name="configs_delete">Delete</string>
+    <string name="configs_export">Export</string>
+    <string name="configs_import">Import</string>
+    <string name="configs_delete_confirm">Delete configuration %1$s?</string>
+    <string name="configs_active">Active</string>
+    <string name="configs_load_running">The relay is running. Restart it with this configuration?</string>
+    <string name="configs_import_error">Could not import configuration</string>
+    <string name="configs_import_ok">Imported %1$s</string>
+    <string name="configs_export_ok">Exported %1$s</string>
+    <string name="configs_saved">Configuration saved</string>
+
+    <!-- Logs -->
+    <string name="logs_title">Logs</string>
+    <string name="logs_subtitle">Relay engine output and connection events</string>
+    <string name="logs_empty_title">No log entries</string>
+    <string name="logs_empty_body">Start the relay to see live engine output.</string>
+    <string name="logs_clear">Clear</string>
+    <string name="logs_export">Export</string>
+    <string name="logs_autoscroll">Auto-scroll</string>
+    <string name="logs_filter_all">All</string>
+    <string name="logs_filter_info">Info</string>
+    <string name="logs_filter_warn">Warn</string>
+    <string name="logs_filter_error">Error</string>
+    <string name="logs_cleared">Logs cleared</string>
+    <string name="logs_count_format">%1$d entries</string>
+    <string name="logs_count_filtered_format">%1$d of %2$d entries</string>
+    <string name="logs_export_ok">Logs exported</string>
+    <string name="logs_export_error">Could not export logs</string>
+    <string name="logs_engine_banner">Engine output appears here in real time.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_subtitle">Application and relay preferences</string>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_theme">Theme</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_theme_system">Follow system</string>
+    <string name="settings_dynamic_color">Material You accents</string>
+    <string name="settings_dynamic_color_desc">Use system wallpaper colors where available</string>
+    <string name="settings_reduce_animations">Reduce animations</string>
+    <string name="settings_reduce_animations_desc">Disable decorative motion on the dashboard</string>
+
+    <string name="settings_section_relay">Relay</string>
+    <string name="settings_default_server">Default server</string>
+    <string name="settings_default_server_desc">Used when no configuration is loaded</string>
+    <string name="settings_local_port">Local relay port</string>
+    <string name="settings_local_port_desc">Minecraft connects to 127.0.0.1:%1$d</string>
+    <string name="settings_keep_screen_on">Keep screen on while relay runs</string>
+    <string name="settings_keep_screen_on_desc">Prevent sleep during active sessions</string>
+
+    <string name="settings_section_logging">Logging</string>
+    <string name="settings_log_level">Log level</string>
+    <string name="settings_log_level_desc">Minimum level recorded and displayed</string>
+    <string name="settings_log_buffer">Log buffer size</string>
+    <string name="settings_log_buffer_desc">Maximum entries kept in memory</string>
+    <string name="settings_log_autoscroll">Auto-scroll logs</string>
+    <string name="settings_log_autoscroll_desc">Follow new entries while viewing</string>
+
+    <string name="settings_section_performance">Performance</string>
+    <string name="settings_poll_interval">Status poll interval</string>
+    <string name="settings_poll_interval_desc">How often engine state is refreshed</string>
+    <string name="settings_low_power">Low power mode</string>
+    <string name="settings_low_power_desc">Slower polling and no decorative motion</string>
+
+    <string name="settings_section_about">About</string>
+    <string name="settings_app_version">App version</string>
+    <string name="settings_target_version">Target Minecraft</string>
+    <string name="settings_protocol">Protocol</string>
+    <string name="settings_engine_version">Engine build</string>
+    <string name="settings_licenses">Open-source licenses</string>
+    <string name="settings_about_body">Bedrock Relay Client is an independent Minecraft Bedrock utility. It is not affiliated with Mojang or Microsoft.</string>
+    <string name="settings_licenses_body">This application is built with open-source software:\n\n• AndroidX Core, AppCompat, Fragment, Lifecycle, RecyclerView — Apache License 2.0\n• Material Components for Android — Apache License 2.0\n• Kotlin standard library — Apache License 2.0\n• kotlinx.coroutines — Apache License 2.0\n• Rust relay engine and the jni crate — MIT / Apache License 2.0\n\nMinecraft is a trademark of Microsoft. This project is not affiliated with Mojang or Microsoft.</string>
+
+    <string name="settings_value_protocol">2225</string>
+    <string name="settings_value_engine_missing">Not loaded</string>
+    <string name="settings_value_poll_ms">%1$d ms</string>
+    <string name="settings_value_entries">%1$d entries</string>
+    <string name="settings_value_port">%1$d</string>
+
+    <!-- Common -->
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_ok">OK</string>
+    <string name="action_close">Close</string>
+    <string name="status_initializing">Initializing</string>
+    <string name="status_ready">Ready</string>
+    <string name="status_active">Active</string>
+    <string name="status_error">Error</string>
+    <string name="status_off">Off</string>
+    <string name="error_generic">Something went wrong</string>
+    <string name="error_engine_start">Could not start the relay: %1$s</string>
+    <string name="error_engine_missing">The native relay engine is not available in this build.</string>
+    <string name="error_no_server">Set a server address first.</string>
+
+    <string-array name="log_level_labels">
+        <item>Debug</item>
+        <item>Info</item>
+        <item>Warning</item>
+        <item>Error</item>
+    </string-array>
+
+    <string-array name="log_buffer_labels">
+        <item>250 entries</item>
+        <item>500 entries</item>
+        <item>1000 entries</item>
+        <item>2000 entries</item>
+    </string-array>
+
+    <string-array name="poll_interval_labels">
+        <item>500 ms</item>
+        <item>1000 ms</item>
+        <item>2000 ms</item>
+        <item>5000 ms</item>
+    </string-array>
+
+    <string-array name="theme_labels">
+        <item>Dark</item>
+        <item>Follow system</item>
+    </string-array>
+</resources>

@@ -1,0 +1,407 @@
+//! The relay engine: a real UDP forwarder between the local Minecraft client
+//! and an upstream Bedrock server.
+//!
+//! State machine: Idle -> Starting -> Running -> Stopping -> Idle, with an
+//! Error state for bind/DNS/thread failures. Counters and state are shared
+//! with the JNI layer through [`RelayEngine::status`].
+
+use std::collections::HashSet;
+use std::io::ErrorKind;
+use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use crate::logging::{logs, now_ms};
+use crate::protocol;
+
+const READ_TIMEOUT: Duration = Duration::from_millis(200);
+const MAX_PACKET: usize = 65_507;
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum EngineState {
+    #[default]
+    Idle,
+    Starting,
+    Running,
+    Stopping,
+    Error,
+}
+
+#[derive(Serialize)]
+pub struct Snapshot {
+    pub state: EngineState,
+    pub server: String,
+    pub server_port: u16,
+    pub local_port: u16,
+    pub peers: usize,
+    pub packets_in: u64,
+    pub packets_out: u64,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    pub uptime_ms: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+struct Core {
+    state: EngineState,
+    server: String,
+    server_port: u16,
+    local_port: u16,
+    started_at: Option<Instant>,
+    clients: HashSet<SocketAddr>,
+    last_client: Option<SocketAddr>,
+    packets_in: u64,
+    packets_out: u64,
+    bytes_in: u64,
+    bytes_out: u64,
+    error: Option<String>,
+}
+
+pub struct RelayEngine {
+    core: Arc<Mutex<Core>>,
+    stop: Arc<AtomicBool>,
+    threads: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl Default for RelayEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RelayEngine {
+    pub fn new() -> Self {
+        RelayEngine {
+            core: Arc::new(Mutex::new(Core::default())),
+            stop: Arc::new(AtomicBool::new(true)),
+            threads: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn status(&self) -> Snapshot {
+        let guard = match self.core.lock() {
+            Ok(g) => g,
+            Err(_) => {
+                return Snapshot {
+                    state: EngineState::Error,
+                    server: String::new(),
+                    server_port: 0,
+                    local_port: 0,
+                    peers: 0,
+                    packets_in: 0,
+                    packets_out: 0,
+                    bytes_in: 0,
+                    bytes_out: 0,
+                    uptime_ms: 0,
+                    error: Some("engine state poisoned".into()),
+                }
+            }
+        };
+        Snapshot {
+            state: guard.state,
+            server: guard.server.clone(),
+            server_port: guard.server_port,
+            local_port: guard.local_port,
+            peers: guard.clients.len(),
+            packets_in: guard.packets_in,
+            packets_out: guard.packets_out,
+            bytes_in: guard.bytes_in,
+            bytes_out: guard.bytes_out,
+            uptime_ms: guard
+                .started_at
+                .map(|t| t.elapsed().as_millis() as u64)
+                .unwrap_or(0),
+            error: guard.error.clone(),
+        }
+    }
+
+    /// Starts the relay: binds 127.0.0.1:local_port and forwards every
+    /// datagram to `host:port`, returning replies to the sending client.
+    pub fn start(&self, host: &str, port: u16, local_port: u16) -> Result<(), String> {
+        // Resolve the upstream address first — a DNS failure must not bind.
+        let upstream_addr = {
+            let target = format!("{}:{}", host, port);
+            target
+                .to_socket_addrs()
+                .map_err(|e| format!("cannot resolve {}: {}", host, e))?
+                .next()
+                .ok_or_else(|| format!("no addresses found for {}", host))?
+        };
+
+        let local = UdpSocket::bind(("127.0.0.1", local_port))
+            .map_err(|e| format!("cannot bind 127.0.0.1:{}: {}", local_port, e))?;
+        local
+            .set_read_timeout(Some(READ_TIMEOUT))
+            .map_err(|e| format!("socket config failed: {}", e))?;
+
+        let upstream = UdpSocket::bind(("0.0.0.0", 0))
+            .map_err(|e| format!("cannot open upstream socket: {}", e))?;
+        upstream
+            .set_read_timeout(Some(READ_TIMEOUT))
+            .map_err(|e| format!("socket config failed: {}", e))?;
+
+        {
+            let mut guard = self
+                .core
+                .lock()
+                .map_err(|_| "engine state poisoned".to_string())?;
+            if guard.state == EngineState::Running || guard.state == EngineState::Starting {
+                return Err("relay is already running".into());
+            }
+            guard.state = EngineState::Starting;
+            guard.error = None;
+            guard.server = host.to_string();
+            guard.server_port = port;
+            guard.local_port = local_port;
+            guard.started_at = None;
+            guard.clients.clear();
+            guard.last_client = None;
+            guard.packets_in = 0;
+            guard.packets_out = 0;
+            guard.bytes_in = 0;
+            guard.bytes_out = 0;
+        }
+
+        self.stop.store(false, Ordering::SeqCst);
+
+        let local = Arc::new(local);
+        let upstream = Arc::new(upstream);
+
+        // Thread A: Minecraft -> upstream.
+        let stop_a = Arc::clone(&self.stop);
+        let core_a = Arc::clone(&self.core);
+        let local_a = Arc::clone(&local);
+        let upstream_a = Arc::clone(&upstream);
+        let client_to_upstream = thread::Builder::new()
+            .name("relay-c2s".into())
+            .spawn(move || {
+                let mut buf = vec![0u8; MAX_PACKET];
+                while !stop_a.load(Ordering::Relaxed) {
+                    match local_a.recv_from(&mut buf) {
+                        Ok((n, from)) => {
+                            if upstream_a.send_to(&buf[..n], upstream_addr).is_err() {
+                                if let Ok(mut guard) = core_a.lock() {
+                                    guard.state = EngineState::Error;
+                                    guard.error =
+                                        Some(format!("failed to forward {} bytes upstream", n));
+                                }
+                                logs().push(
+                                    "error",
+                                    "relay",
+                                    format!("upstream send failed for {} bytes", n),
+                                );
+                                stop_a.store(true, Ordering::SeqCst);
+                                break;
+                            }
+                            if let Ok(mut guard) = core_a.lock() {
+                                guard.packets_in += 1;
+                                guard.bytes_in += n as u64;
+                                guard.clients.insert(from);
+                                guard.last_client = Some(from);
+                            }
+                        }
+                        Err(ref e)
+                            if e.kind() == ErrorKind::WouldBlock
+                                || e.kind() == ErrorKind::TimedOut => {}
+                        Err(ref e) => {
+                            if stop_a.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            logs().push(
+                                "warn",
+                                "relay",
+                                format!("local socket read error: {}", e),
+                            );
+                        }
+                    }
+                }
+            })
+            .map_err(|e| format!("cannot spawn relay thread: {}", e))?;
+
+        // Thread B: upstream -> Minecraft (last active client).
+        let stop_b = Arc::clone(&self.stop);
+        let core_b = Arc::clone(&self.core);
+        let local_b = Arc::clone(&local);
+        let upstream_b = Arc::clone(&upstream);
+        let upstream_to_client = thread::Builder::new()
+            .name("relay-s2c".into())
+            .spawn(move || {
+                let mut buf = vec![0u8; MAX_PACKET];
+                while !stop_b.load(Ordering::Relaxed) {
+                    match upstream_b.recv_from(&mut buf) {
+                        Ok((n, _from)) => {
+                            let target = core_b
+                                .lock()
+                                .ok()
+                                .and_then(|guard| guard.last_client);
+                            if let Some(client) = target {
+                                if local_b.send_to(&buf[..n], client).is_err() {
+                                    logs().push(
+                                        "debug",
+                                        "relay",
+                                        format!("could not deliver {} bytes to {}", n, client),
+                                    );
+                                }
+                            }
+                            if let Ok(mut guard) = core_b.lock() {
+                                guard.packets_out += 1;
+                                guard.bytes_out += n as u64;
+                            }
+                        }
+                        Err(ref e)
+                            if e.kind() == ErrorKind::WouldBlock
+                                || e.kind() == ErrorKind::TimedOut => {}
+                        Err(ref e) => {
+                            if stop_b.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            logs().push(
+                                "warn",
+                                "relay",
+                                format!("upstream socket read error: {}", e),
+                            );
+                        }
+                    }
+                }
+            })
+            .map_err(|e| format!("cannot spawn relay thread: {}", e))?;
+
+        {
+            let mut threads = self
+                .threads
+                .lock()
+                .map_err(|_| "engine state poisoned".to_string())?;
+            threads.clear();
+            threads.push(client_to_upstream);
+            threads.push(upstream_to_client);
+        }
+
+        {
+            let mut guard = self
+                .core
+                .lock()
+                .map_err(|_| "engine state poisoned".to_string())?;
+            guard.state = EngineState::Running;
+            guard.started_at = Some(Instant::now());
+        }
+
+        logs().push(
+            "info",
+            "relay",
+            format!(
+                "relay running: 127.0.0.1:{} -> {}:{} (Minecraft {} / protocol {})",
+                local_port,
+                host,
+                port,
+                protocol::MINECRAFT_VERSION,
+                protocol::PROTOCOL_VERSION
+            ),
+        );
+        Ok(())
+    }
+
+    /// Stops the relay and joins worker threads (bounded wait).
+    pub fn stop(&self) -> Result<(), String> {
+        {
+            let mut guard = self
+                .core
+                .lock()
+                .map_err(|_| "engine state poisoned".to_string())?;
+            if guard.state == EngineState::Idle {
+                return Ok(());
+            }
+            guard.state = EngineState::Stopping;
+        }
+
+        self.stop.store(true, Ordering::SeqCst);
+
+        let threads = std::mem::take(
+            &mut *self
+                .threads
+                .lock()
+                .map_err(|_| "engine state poisoned".to_string())?,
+        );
+        for handle in threads {
+            // Workers wake at most every READ_TIMEOUT, so this returns quickly.
+            let _ = handle.join();
+        }
+
+        let mut guard = self
+            .core
+            .lock()
+            .map_err(|_| "engine state poisoned".to_string())?;
+        guard.state = EngineState::Idle;
+        guard.started_at = None;
+        guard.clients.clear();
+        guard.last_client = None;
+        logs().push("info", "relay", "relay stopped");
+        Ok(())
+    }
+}
+
+/// Result of a real RakNet unconnected ping.
+pub struct PingOutcome {
+    pub rtt_ms: u64,
+    pub motd: String,
+    pub server_version: String,
+}
+
+/// Sends a RakNet unconnected ping and waits (up to `timeout`) for a pong.
+pub fn ping(host: &str, port: u16, timeout: Duration) -> Result<PingOutcome, String> {
+    let target = format!("{}:{}", host, port);
+    let addr = target
+        .to_socket_addrs()
+        .map_err(|e| format!("cannot resolve {}: {}", host, e))?
+        .next()
+        .ok_or_else(|| format!("no addresses found for {}", host))?;
+
+    let socket = UdpSocket::bind(("0.0.0.0", 0)).map_err(|e| format!("socket error: {}", e))?;
+    socket
+        .set_read_timeout(Some(timeout))
+        .map_err(|e| format!("socket config failed: {}", e))?;
+
+    let sent_at = now_ms();
+    let mut packet = Vec::with_capacity(33);
+    packet.push(protocol::RAKNET_UNCONNECTED_PING);
+    packet.extend_from_slice(&(sent_at as i64).to_be_bytes());
+    packet.extend_from_slice(&protocol::RAKNET_MAGIC);
+    packet.extend_from_slice(&(0x2F12A47B9E5D3C10u64 as i64).to_be_bytes());
+
+    socket
+        .send_to(&packet, addr)
+        .map_err(|e| format!("send failed: {}", e))?;
+
+    let mut buf = vec![0u8; 4_096];
+    loop {
+        match socket.recv_from(&mut buf) {
+            Ok((n, _)) => {
+                let payload = &buf[..n];
+                if payload.first().copied() != Some(protocol::RAKNET_UNCONNECTED_PONG) {
+                    continue;
+                }
+                let (motd, version) = protocol::parse_pong_status(payload)
+                    .unwrap_or_else(|| (String::new(), String::new()));
+                let rtt = now_ms().saturating_sub(sent_at);
+                return Ok(PingOutcome {
+                    rtt_ms: rtt,
+                    motd,
+                    server_version: version,
+                });
+            }
+            Err(ref e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
+                return Err(format!(
+                    "no reply from {} within {}ms",
+                    target,
+                    timeout.as_millis()
+                ));
+            }
+            Err(e) => return Err(format!("receive failed: {}", e)),
+        }
+    }
+}

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="screen_padding">20dp</dimen>
+    <dimen name="section_spacing">24dp</dimen>
+    <dimen name="card_spacing">14dp</dimen>
+    <dimen name="card_padding">18dp</dimen>
+    <dimen name="row_spacing">12dp</dimen>
+    <dimen name="corner_small">10dp</dimen>
+    <dimen name="corner_medium">16dp</dimen>
+    <dimen name="corner_large">24dp</dimen>
+    <dimen name="banner_height">176dp</dimen>
+    <dimen name="nav_card_min_height">118dp</dimen>
+    <dimen name="icon_box">42dp</dimen>
+    <dimen name="logo_size">38dp</dimen>
+    <dimen name="status_dot">8dp</dimen>
+    <dimen name="text_title">17sp</dimen>
+    <dimen name="text_body">14sp</dimen>
+    <dimen name="text_caption">12sp</dimen>
+    <dimen name="divider_height">1dp</dimen>
+</resources>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Brand mark: signal arcs over an isometric block. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="38dp"
+    android:height="38dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M9.4,6.2a4.6,4.6 0 0 1 5.2,0"
+        android:strokeColor="@color/accent_blue"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.7"
+        android:fillColor="@android:color/transparent" />
+    <path
+        android:pathData="M10.9,8.4a2.4,2.4 0 0 1 2.2,0"
+        android:strokeColor="@color/accent_blue"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.7"
+        android:fillColor="@android:color/transparent" />
+    <path
+        android:fillColor="@color/text_primary"
+        android:pathData="M12,10.4L17.4,13.5 12,16.6 6.6,13.5z" />
+    <path
+        android:fillAlpha="0.7"
+        android:fillColor="@color/text_primary"
+        android:pathData="M6.6,13.5L12,16.6 12,21.4 6.6,18.3z" />
+    <path
+        android:fillAlpha="0.45"
+        android:fillColor="@color/text_primary"
+        android:pathData="M17.4,13.5L17.4,18.3 12,21.4 12,16.6z" />
+</vector>
