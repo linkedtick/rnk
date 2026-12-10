@@ -94,11 +94,14 @@ with a fully manual pipeline (all tools bootstrapped from GitHub/PyPI/npm):
    core, fragment, recyclerview, …) mapping every `R$styleable`/`R$attr`/… symbol to the
    merged resource ids — the AGP-equivalent step, required so library bytecode resolves
    resources at runtime.
-3. `kotlinc` 2.0.21 (embeddable) against `android.jar` + the 36 dependency `classes.jar`s →
-   247 classes.
-4. Strip `MethodParameters` attributes (a D8 8.2.2 parser bug on nameless parameters), then
+3. Validate the generated R stubs against library bytecode: every `R$...` field
+   reference in all 36 dependency jars (2 649 refs) must exist in the stubs — this
+   catches `NoSuchFieldError` crashes before shipping.
+4. `kotlinc` 2.0.21 (embeddable) against `android.jar` + the 36 dependency `classes.jar`s →
+   258 classes.
+5. Strip `MethodParameters` attributes (a D8 8.2.2 parser bug on nameless parameters), then
    `d8` everything (app + libraries + Kotlin stdlib + coroutines) → `classes.dex`.
-5. `apksigner` v2/v3 sign → **`BedrockRelay-v1.0.0.apk`** (verified).
+6. `apksigner` v2/v3 sign → **`BedrockRelay-v1.0.0.apk`** (verified).
 
 A pre-built, signature-verified **`BedrockRelay-v1.0.0.apk`** is committed at the repo root.
 `gradle/wrapper/` is included so a normal environment can build directly.
