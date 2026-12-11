@@ -7,8 +7,8 @@
 
 use std::collections::HashSet;
 use std::io::ErrorKind;
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -18,6 +18,9 @@ use serde::Serialize;
 use crate::logging::{logs, now_ms};
 use crate::protocol;
 
+/// Workers wake at most this often while idle, which bounds stop latency
+/// (stop() joins the threads) without measurable cost during traffic —
+/// the timeout never sits on the forwarding path of an active session.
 const READ_TIMEOUT: Duration = Duration::from_millis(200);
 const MAX_PACKET: usize = 65_507;
 
@@ -47,6 +50,8 @@ pub struct Snapshot {
     pub error: Option<String>,
 }
 
+/// State that changes infrequently (startup/teardown and client-set
+/// membership) — guarded by the mutex.
 #[derive(Default)]
 struct Core {
     state: EngineState,
@@ -55,16 +60,53 @@ struct Core {
     local_port: u16,
     started_at: Option<Instant>,
     clients: HashSet<SocketAddr>,
-    last_client: Option<SocketAddr>,
-    packets_in: u64,
-    packets_out: u64,
-    bytes_in: u64,
-    bytes_out: u64,
     error: Option<String>,
+}
+
+/// Per-packet counters and the last client, updated with relaxed atomics.
+///
+/// The forwarding threads never contend on the state mutex on the hot
+/// path: counters are plain `fetch_add`s, and a single-client session
+/// (the normal case) only touches the mutex when the client changes.
+struct Counters {
+    packets_in: AtomicU64,
+    bytes_in: AtomicU64,
+    packets_out: AtomicU64,
+    bytes_out: AtomicU64,
+    /// Last client packed as `ip << 16 | port` (0 = none). The local
+    /// listener binds 127.0.0.1, so only IPv4 peers can appear here.
+    last_v4: AtomicU64,
+}
+
+impl Default for Counters {
+    fn default() -> Self {
+        Counters {
+            packets_in: AtomicU64::new(0),
+            bytes_in: AtomicU64::new(0),
+            packets_out: AtomicU64::new(0),
+            bytes_out: AtomicU64::new(0),
+            last_v4: AtomicU64::new(0),
+        }
+    }
+}
+
+fn pack_v4(addr: SocketAddr) -> Option<u64> {
+    match addr {
+        SocketAddr::V4(v4) => Some(((u32::from(*v4.ip()) as u64) << 16) | v4.port() as u64),
+        SocketAddr::V6(_) => None,
+    }
+}
+
+fn unpack_v4(packed: u64) -> SocketAddr {
+    SocketAddr::from((
+        Ipv4Addr::from((packed >> 16) as u32),
+        (packed & 0xFFFF) as u16,
+    ))
 }
 
 pub struct RelayEngine {
     core: Arc<Mutex<Core>>,
+    counters: Arc<Counters>,
     stop: Arc<AtomicBool>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -79,6 +121,7 @@ impl RelayEngine {
     pub fn new() -> Self {
         RelayEngine {
             core: Arc::new(Mutex::new(Core::default())),
+            counters: Arc::new(Counters::default()),
             stop: Arc::new(AtomicBool::new(true)),
             threads: Mutex::new(Vec::new()),
         }
@@ -94,10 +137,10 @@ impl RelayEngine {
                     server_port: 0,
                     local_port: 0,
                     peers: 0,
-                    packets_in: 0,
-                    packets_out: 0,
-                    bytes_in: 0,
-                    bytes_out: 0,
+                    packets_in: self.counters.packets_in.load(Ordering::Relaxed),
+                    packets_out: self.counters.packets_out.load(Ordering::Relaxed),
+                    bytes_in: self.counters.bytes_in.load(Ordering::Relaxed),
+                    bytes_out: self.counters.bytes_out.load(Ordering::Relaxed),
                     uptime_ms: 0,
                     error: Some("engine state poisoned".into()),
                 }
@@ -109,10 +152,10 @@ impl RelayEngine {
             server_port: guard.server_port,
             local_port: guard.local_port,
             peers: guard.clients.len(),
-            packets_in: guard.packets_in,
-            packets_out: guard.packets_out,
-            bytes_in: guard.bytes_in,
-            bytes_out: guard.bytes_out,
+            packets_in: self.counters.packets_in.load(Ordering::Relaxed),
+            packets_out: self.counters.packets_out.load(Ordering::Relaxed),
+            bytes_in: self.counters.bytes_in.load(Ordering::Relaxed),
+            bytes_out: self.counters.bytes_out.load(Ordering::Relaxed),
             uptime_ms: guard
                 .started_at
                 .map(|t| t.elapsed().as_millis() as u64)
@@ -161,12 +204,12 @@ impl RelayEngine {
             guard.local_port = local_port;
             guard.started_at = None;
             guard.clients.clear();
-            guard.last_client = None;
-            guard.packets_in = 0;
-            guard.packets_out = 0;
-            guard.bytes_in = 0;
-            guard.bytes_out = 0;
         }
+        self.counters.packets_in.store(0, Ordering::Relaxed);
+        self.counters.bytes_in.store(0, Ordering::Relaxed);
+        self.counters.packets_out.store(0, Ordering::Relaxed);
+        self.counters.bytes_out.store(0, Ordering::Relaxed);
+        self.counters.last_v4.store(0, Ordering::Relaxed);
 
         self.stop.store(false, Ordering::SeqCst);
 
@@ -176,6 +219,7 @@ impl RelayEngine {
         // Thread A: Minecraft -> upstream.
         let stop_a = Arc::clone(&self.stop);
         let core_a = Arc::clone(&self.core);
+        let counters_a = Arc::clone(&self.counters);
         let local_a = Arc::clone(&local);
         let upstream_a = Arc::clone(&upstream);
         let client_to_upstream = thread::Builder::new()
@@ -199,16 +243,32 @@ impl RelayEngine {
                                 stop_a.store(true, Ordering::SeqCst);
                                 break;
                             }
-                            if let Ok(mut guard) = core_a.lock() {
-                                guard.packets_in += 1;
-                                guard.bytes_in += n as u64;
-                                guard.clients.insert(from);
-                                guard.last_client = Some(from);
+                            // Counters are lock-free; the client set is only
+                            // touched when the sender actually changes.
+                            counters_a.packets_in.fetch_add(1, Ordering::Relaxed);
+                            counters_a.bytes_in.fetch_add(n as u64, Ordering::Relaxed);
+                            match pack_v4(from) {
+                                Some(packed)
+                                    if counters_a.last_v4.load(Ordering::Relaxed) == packed => {}
+                                Some(packed) => {
+                                    if let Ok(mut guard) = core_a.lock() {
+                                        guard.clients.insert(from);
+                                    }
+                                    counters_a.last_v4.store(packed, Ordering::Relaxed);
+                                }
+                                // Non-IPv4 (cannot occur on the v4-bound
+                                // listener, but kept for correctness).
+                                None => {
+                                    if let Ok(mut guard) = core_a.lock() {
+                                        guard.clients.insert(from);
+                                    }
+                                }
                             }
                         }
                         Err(ref e)
                             if e.kind() == ErrorKind::WouldBlock
                                 || e.kind() == ErrorKind::TimedOut => {}
+                        Err(ref e) if e.kind() == ErrorKind::Interrupted => {}
                         Err(ref e) => {
                             if stop_a.load(Ordering::Relaxed) {
                                 break;
@@ -226,7 +286,7 @@ impl RelayEngine {
 
         // Thread B: upstream -> Minecraft (last active client).
         let stop_b = Arc::clone(&self.stop);
-        let core_b = Arc::clone(&self.core);
+        let counters_b = Arc::clone(&self.counters);
         let local_b = Arc::clone(&local);
         let upstream_b = Arc::clone(&upstream);
         let upstream_to_client = thread::Builder::new()
@@ -236,27 +296,32 @@ impl RelayEngine {
                 while !stop_b.load(Ordering::Relaxed) {
                     match upstream_b.recv_from(&mut buf) {
                         Ok((n, _from)) => {
-                            let target = core_b
-                                .lock()
-                                .ok()
-                                .and_then(|guard| guard.last_client);
-                            if let Some(client) = target {
-                                if local_b.send_to(&buf[..n], client).is_err() {
-                                    logs().push(
-                                        "debug",
-                                        "relay",
-                                        format!("could not deliver {} bytes to {}", n, client),
-                                    );
+                            // Lock-free on the hot path: the last client is
+                            // an atomic packed IPv4 address.
+                            let packed = counters_b.last_v4.load(Ordering::Relaxed);
+                            if packed != 0 {
+                                let client = unpack_v4(packed);
+                                match local_b.send_to(&buf[..n], client) {
+                                    Ok(_) => {
+                                        counters_b.packets_out.fetch_add(1, Ordering::Relaxed);
+                                        counters_b
+                                            .bytes_out
+                                            .fetch_add(n as u64, Ordering::Relaxed);
+                                    }
+                                    Err(_) => {
+                                        logs().push(
+                                            "debug",
+                                            "relay",
+                                            format!("could not deliver {} bytes to {}", n, client),
+                                        );
+                                    }
                                 }
-                            }
-                            if let Ok(mut guard) = core_b.lock() {
-                                guard.packets_out += 1;
-                                guard.bytes_out += n as u64;
                             }
                         }
                         Err(ref e)
                             if e.kind() == ErrorKind::WouldBlock
                                 || e.kind() == ErrorKind::TimedOut => {}
+                        Err(ref e) if e.kind() == ErrorKind::Interrupted => {}
                         Err(ref e) => {
                             if stop_b.load(Ordering::Relaxed) {
                                 break;
@@ -339,7 +404,7 @@ impl RelayEngine {
         guard.state = EngineState::Idle;
         guard.started_at = None;
         guard.clients.clear();
-        guard.last_client = None;
+        self.counters.last_v4.store(0, Ordering::Relaxed);
         logs().push("info", "relay", "relay stopped");
         Ok(())
     }

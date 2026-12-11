@@ -1,110 +1,88 @@
 # Bedrock Relay Client
 
-A premium dark-themed Android main menu for a **Minecraft Bedrock Relay Client**, targeting
-**Minecraft 1.26.66 (Protocol 2225)**. Kotlin for the UI, a Rust UDP relay engine underneath,
-wired together over JNI. The UI is inspired by the clean card-based layout of modern Bedrock
-utility menus, but all branding, artwork, and code here are original.
+A dark-themed Android main menu for a **Minecraft Bedrock Relay Client**, targeting
+**Minecraft 1.26.66 (Protocol 2225)** — written entirely in Rust. The whole UI is an
+[egui](https://github.com/emilk/egui)/eframe application hosted by an Android
+`NativeActivity`, and the UDP relay engine is linked **in-process** — no JNI boundary,
+no JSON round-trips on the hot path. All branding, artwork, and code here are original.
 
 > **Scope:** this repository is the *client shell* — dashboard, accounts, configurations,
-> settings, logs, and the relay engine interface. In-game ClickGUI, combat modules, and HUD
+> settings, logs, and the relay engine. In-game ClickGUI, combat modules, and HUD
 > overlays are explicitly out of scope.
 
 ## Features
 
-- **Dashboard** — header with logo/version/settings shortcut, an animated Minecraft-inspired
-  block-landscape banner (canvas-drawn, respects the *reduce animations* setting), a live
-  connection card (Minecraft detection, engine state, session/server rows, real server ping),
-  and four working nav cards. Start/Stop relay button state machine reflects the **actual**
-  engine state — nothing is faked or hardcoded.
-- **Accounts** — add/remove account labels (offline or Microsoft *kind*), active-account
-  highlight, safe display. **No credentials or tokens are ever stored or logged** — only
+- **Dashboard** — live connection card driven directly by engine state:
+  `IDLE → STARTING → RUNNING → STOPPING / ERROR` chips, listening address, peer count,
+  packet/byte counters, uptime, and real error text. Start/Stop/Ping with port
+  validation, plus one-tap quick targets from saved configurations. Ping performs a
+  **real RakNet unconnected ping** (measured RTT, server version, MOTD).
+- **Accounts** — add/remove account labels (offline or Microsoft *kind*) with an
+  active highlight. **No credentials or tokens are ever stored or logged** — only
   id/kind/label/timestamp.
-- **Configurations** — create, edit (name/host/port), load, rename, delete, import and export
-  JSON configs via the Storage Access Framework. Loading while the relay runs asks first.
-- **Settings** — appearance (theme mode, dynamic color, animations), relay (default server,
-  local port), logging (level, buffer, autoscroll), performance (poll interval, low-power
-  mode, keep-screen-on), licenses, app version.
-- **Logs** — live in-memory log store with timestamps, level filter chips, autoscroll,
-  clear, and text export.
-- **Navigation** — bottom nav (Dashboard / Accounts / Configurations / Logs / Settings) with
-  fade/slide transitions; back always returns to the dashboard; current screen survives
-  rotation.
+- **Configurations** — create, edit (name/host/port/local port), load, and delete
+  JSON configs persisted in the app's internal data directory. Loading a config while
+  stopped prefills the dashboard target.
+- **Logs** — live tail of the engine's bounded 2 000-entry log store with level filter
+  chips, search, autoscroll, and clear.
+- **Settings** — dark/light theme with the brand accent, status poll interval, low
+  power mode, log level, autoscroll — saved on change.
+- **Navigation** — bottom nav (Dashboard / Accounts / Configurations / Logs / Settings);
+  current screen survives process recreation via persisted state.
 
 ## Architecture
 
 ```
-app/src/main/java/com/bedrockrelay/client/
-├── RelayApplication.kt        # AppGraph bootstrap + crash handler → log store
-├── MainActivity.kt            # single-activity nav, back handling, keep-screen-on
-├── AppGraph.kt                # service locator (settings → logs → accounts → configs → engine)
-├── engine/
-│   ├── NativeEngineBridge.kt  # the ONLY JNI surface (external funs, JSON in/out)
-│   ├── EngineModels.kt        # EngineState/EngineStatus/PingResult value types
-│   ├── EngineRepository.kt    # async status polling + start/stop/ping, StateFlows
-│   └── MinecraftDetector.kt   # PackageManager-based MC detection
-├── accounts/ ConfigRepository (config/) LogRepository AppSettings
-└── ui/                        # BaseFragment/BaseViewModel, 5 screens, adapters, BlockLandscapeView
+gui/                          # eframe/egui application (the entire UI)
+├── Cargo.toml                # eframe 0.29 (glow + android-native-activity), winit 0.30
+├── src/main.rs               # desktop entry point
+├── src/lib.rs                # RelayApp: header, bottom nav, five screens,
+│                             #   #[no_mangle] android_main for NativeActivity
+├── src/engine.rs             # EngineHandle: worker thread for start/stop/ping;
+│                             #   status() is a direct in-memory Snapshot read
+├── src/state.rs              # JSON persistence (accounts/configs/settings) +
+│                             #   LogFeed tailing the engine's shared log store
+└── src/screens/              # dashboard, accounts, configs, logs, settings
 
-rust-engine/                   # cdylib + rlib crate "relay_engine"
-├── src/protocol.rs            # MC 1.26.66 / protocol 2225 + RakNet constants, pong parsing
-├── src/engine.rs              # real UDP relay: two worker threads, counters, RakNet unconnected ping
-├── src/logging.rs             # bounded 2 000-entry log store, monotonic ids, level filter
-└── src/lib.rs                 # JNI exports (nativeInit/Start/Stop/Status/PollLogs/Ping)
+rust-engine/                  # crate "relay_engine" (cdylib + rlib)
+├── src/protocol.rs           # MC 1.26.66 / protocol 2225 + RakNet constants
+├── src/engine.rs             # real UDP relay: two worker threads, atomic hot-path
+│                             #   counters, RakNet unconnected ping
+├── src/logging.rs            # bounded 2 000-entry log store, monotonic ids
+└── src/lib.rs                # legacy JNI exports (kept for bridge compatibility;
+                              #   the app itself links the engine as an rlib)
 ```
 
-Patterns: MVVM with `StateFlow`/`SharedFlow` UI events, custom lifecycle-aware scopes
-(no lifecycle-ktx required), single source of truth per store, and a strict rule that **every
-status shown in the UI comes from the engine** — if the native library is missing the card
-says `UNAVAILABLE` with the real load error, never a fake "connected".
+`AndroidManifest.xml` hosts `android.app.NativeActivity` with
+`android.app.lib_name = gui`, so Android loads `libgui.so` and calls `android_main`.
+There is **no Kotlin/Java UI layer** — if the native library is missing the system
+reports it directly; the app never fakes a state it cannot read.
 
-### JNI contract
+### Relay performance
 
-All calls are JSON-string based (parsed with `org.json`), so the Kotlin side never depends on
-Rust internals:
-
-| Call | Returns |
-|---|---|
-| `nativeInit()` | `{ok, engine_version, mc_version, protocol, error}` |
-| `nativeStatus()` | `{state, server, server_port, local_port, peers, packets_in/out, bytes_in/out, uptime_ms, error}` |
-| `nativeStart(host, port, localPort)` / `nativeStop()` | `{ok, error}` |
-| `nativePollLogs(sinceId)` | `{ok, last_id, logs:[{id, ts, level, tag, msg}]}` |
-| `nativePing(host, port)` | `{ok, rtt_ms, server_version, motd, error}` — real RakNet unconnected ping |
+- **Lock-free hot path.** Packet counters are `AtomicU64`s updated with relaxed
+  ordering; the state mutex is no longer touched per packet. The last client is an
+  atomic packed IPv4 address, so the common single-client session never contends
+  between the two forwarding threads.
+- **Bounded wakeups.** Worker sockets use a 200 ms read timeout: idle cost is a
+  handful of wakeups per second while `Stop` joins the threads within the same bound.
+- **One buffer per thread**, allocated once (65 507 bytes, max UDP payload).
+- **Honest counters.** Outbound packets/bytes count only datagrams actually
+  delivered to a client.
 
 ## Build
 
-### Standard (online) build
+The APK is built by GitHub Actions (`.github/workflows/build-apk.yml`):
 
 ```bash
-./gradlew :app:assembleDebug      # Android SDK + network required
-cd rust-engine && cargo build --release   # produces the librelay_engine .so per ABI
+cd gui && cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs build --release
+./gradlew :app:assembleDebug
 ```
 
-ABI splits configured: `arm64-v8a`, `armeabi-v7a`, `x86_64` (place built `.so` files under
-`app/src/main/jniLibs/<abi>/librelay_engine.so`).
+ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`. For desktop development,
+`cd gui && cargo run` opens the same UI in a window.
 
-### Offline verification build (used to author this repo)
-
-This sandbox had no Android SDK, Gradle distribution, or Cargo, so the project was verified
-with a fully manual pipeline (all tools bootstrapped from GitHub/PyPI/npm):
-
-1. `aapt2 compile` all `res/` + link against `android.jar` (API 35) with every dependency AAR's
-   resources merged as flat `-R` units (this aapt2 build lacks `--lib`) → `resources.arsc`,
-   manifest, and `R.java`.
-2. `R.java` → `R.kt`, plus **generated library R stubs** (17 packages: material, appcompat,
-   core, fragment, recyclerview, …) mapping every `R$styleable`/`R$attr`/… symbol to the
-   merged resource ids — the AGP-equivalent step, required so library bytecode resolves
-   resources at runtime.
-3. Validate the generated R stubs against library bytecode: every `R$...` field
-   reference in all 36 dependency jars (2 649 refs) must exist in the stubs — this
-   catches `NoSuchFieldError` crashes before shipping.
-4. `kotlinc` 2.0.21 (embeddable) against `android.jar` + the 36 dependency `classes.jar`s →
-   258 classes.
-5. Strip `MethodParameters` attributes (a D8 8.2.2 parser bug on nameless parameters), then
-   `d8` everything (app + libraries + Kotlin stdlib + coroutines) → `classes.dex`.
-6. `apksigner` v2/v3 sign → **`BedrockRelay-v1.0.0.apk`** (verified).
-
-A pre-built, signature-verified **`BedrockRelay-v1.0.0.apk`** is committed at the repo root.
-`gradle/wrapper/` is included so a normal environment can build directly.
+A pre-built APK is published with release **v1.0.0** (raw link in the release notes).
 
 ## Permissions
 
@@ -112,12 +90,13 @@ A pre-built, signature-verified **`BedrockRelay-v1.0.0.apk`** is committed at th
 |---|---|
 | `INTERNET` | UDP relay + RakNet ping |
 | `ACCESS_NETWORK_STATE` | connectivity-aware status |
-| `WAKE_LOCK` | optional "keep screen on" while relaying |
+| `WAKE_LOCK` | optional keep-screen-on while relaying |
 
 ## Honest-by-design rules
 
-- No fake connections: engine states are `IDLE → STARTING → RUNNING → STOPPING`, `ERROR`, `UNAVAILABLE`.
-- `RUNNING` shows `Listening on 127.0.0.1:<port>` — a real bound socket from the Rust engine.
+- No fake connections: engine states come from a live `Snapshot` read of the native
+  engine — `IDLE / STARTING / RUNNING / STOPPING / ERROR`.
+- `RUNNING` shows `listening on 127.0.0.1:<port>` — a real bound socket.
 - Server ping is a real RakNet unconnected ping/pong (protocol 2225) with measured RTT.
 - Accounts store labels only; logs never contain credentials or tokens.
 - Every nav element is wired — no dead buttons.
