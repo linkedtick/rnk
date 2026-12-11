@@ -94,7 +94,10 @@ impl AuthUi {
                 user_code: String::new(),
                 url: String::new(),
                 status: String::new(),
-                error: self.load_error.clone().or_else(|| "account store unavailable".into()),
+                error: self
+                    .load_error
+                    .clone()
+                    .or_else(|| Some("account store unavailable".to_string())),
             };
             return;
         };

@@ -73,16 +73,16 @@ jobs:
           (cd mc_auth && cargo test -- --skip device_code_live_probe) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/mc-auth-tests.log || {
             BLOCK=$(grep -B1 -A7 -E "^error(\[|:)|^error$|test result: FAILED|panicked at" /tmp/mc-auth-tests.log | head -n 70 || true)
             if [ -z "$BLOCK" ]; then BLOCK=$(tail -n 40 /tmp/mc-auth-tests.log || true); fi
-            JOINT=$(printf '%s\n' "$BLOCK" | sed 's/%/%25/g' | awk 'NR>1{printf "%0A"} {printf "%s", $0}')
-            printf '::error::mc_auth tests failed%%0A%s\n' "$JOINT" || true
+            JOINT=$(printf '%s\n' "$BLOCK" | tr '\n' '|' | cut -c1-3000)
+            printf '::error::mc_auth tests failed: %s\n' "$JOINT" || true
             { echo '### mc_auth host tests'; echo '```'; printf '%s\n' "$BLOCK"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
             exit 1
           }
           (cd mc_net && cargo test) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/mc-net-tests.log || {
             BLOCK=$(grep -B1 -A7 -E "^error(\[|:)|^error$|test result: FAILED|panicked at" /tmp/mc-net-tests.log | head -n 70 || true)
             if [ -z "$BLOCK" ]; then BLOCK=$(tail -n 40 /tmp/mc-net-tests.log || true); fi
-            JOINT=$(printf '%s\n' "$BLOCK" | sed 's/%/%25/g' | awk 'NR>1{printf "%0A"} {printf "%s", $0}')
-            printf '::error::mc_net tests failed%%0A%s\n' "$JOINT" || true
+            JOINT=$(printf '%s\n' "$BLOCK" | tr '\n' '|' | cut -c1-3000)
+            printf '::error::mc_net tests failed: %s\n' "$JOINT" || true
             { echo '### mc_net host tests'; echo '```'; printf '%s\n' "$BLOCK"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
             exit 1
           }
