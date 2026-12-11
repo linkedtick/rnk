@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum Tab {
     Dashboard,
     Accounts,
-    Configs,
+    Servers,
     Logs,
     Settings,
 }
@@ -19,7 +19,7 @@ impl Tab {
     pub const ALL: [Tab; 5] = [
         Tab::Dashboard,
         Tab::Accounts,
-        Tab::Configs,
+        Tab::Servers,
         Tab::Logs,
         Tab::Settings,
     ];
@@ -28,7 +28,7 @@ impl Tab {
         match self {
             Tab::Dashboard => "Dashboard",
             Tab::Accounts => "Accounts",
-            Tab::Configs => "Configs",
+            Tab::Servers => "Servers",
             Tab::Logs => "Logs",
             Tab::Settings => "Settings",
         }
@@ -52,6 +52,23 @@ pub fn uptime(ms: u64) -> String {
         format!("{m}m {s}s")
     } else {
         format!("{s}s")
+    }
+}
+
+/// Formats a byte count as a compact human-readable string.
+pub fn bytes(n: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let f = n as f64;
+    if f >= GB {
+        format!("{:.1} GB", f / GB)
+    } else if f >= MB {
+        format!("{:.1} MB", f / MB)
+    } else if f >= KB {
+        format!("{:.1} KB", f / KB)
+    } else {
+        format!("{n} B")
     }
 }
 

@@ -1,89 +1,147 @@
-//! Settings: theme, polling behaviour, and log display preferences.
+//! Settings — Material rows (label + description + control), ProtoHax
+//! style.
 
 use crate::state::Store;
+use crate::theme;
+use eframe::egui;
 
 pub struct SettingsState;
 
 impl SettingsState {
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, store: &mut Store) {
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new("Settings").strong().size(22.0));
-        ui.add_space(8.0);
+        let s = theme::scheme();
+        ui.add_space(4.0);
 
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-
-            ui.label(egui::RichText::new("Appearance").strong());
-            let was_dark = store.settings.dark_theme;
-            ui.checkbox(&mut store.settings.dark_theme, "Dark theme");
-            if store.settings.dark_theme != was_dark {
-                apply_theme(ctx, store.settings.dark_theme);
-                store.save_settings();
-            }
-            ui.separator();
-
-            ui.label(egui::RichText::new("Engine polling").strong());
-            let mut poll = store.settings.poll_interval_ms;
-            let changed = ui
-                .add(
-                    egui::Slider::new(&mut poll, 250..=10_000)
-                        .logarithmic(true)
-                        .text("status poll interval (ms)"),
-                )
-                .changed();
-            if changed {
-                store.settings.poll_interval_ms = poll;
-                store.save_settings();
-            }
-            if ui
-                .checkbox(&mut store.settings.low_power, "Low power mode (slower polling)")
-                .changed()
-            {
-                store.save_settings();
-            }
-            ui.separator();
-
-            ui.label(egui::RichText::new("Logs").strong());
-            ui.horizontal(|ui| {
-                ui.label("Minimum level");
-                for level in ["debug", "info", "warn", "error"] {
-                    ui.selectable_value(
-                        &mut store.settings.log_level,
-                        level.to_string(),
-                        level,
-                    );
+        // Appearance
+        self.row(
+            ui,
+            "Appearance",
+            "Material You palette in dark or light.",
+            |ui| {
+                let was = store.settings.dark_theme;
+                if ui
+                    .checkbox(&mut store.settings.dark_theme, "Dark theme")
+                    .changed()
+                    && store.settings.dark_theme != was
+                {
+                    theme::apply_theme(ctx, store.settings.dark_theme);
+                    store.save_settings();
                 }
-            });
-            if ui
-                .checkbox(&mut store.settings.auto_scroll, "Auto-scroll logs")
-                .changed()
-            {
-                store.save_settings();
-            }
-        });
-
-        ui.add_space(10.0);
-        ui.label(
-            egui::RichText::new(
-                "Settings are written to JSON in the app's internal storage. \
-                 No credentials or tokens are ever persisted.",
-            )
-            .weak()
-            .size(12.0),
+            },
         );
-    }
-}
 
-pub fn apply_theme(ctx: &egui::Context, dark: bool) {
-    if dark {
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = egui::Color32::from_rgb(0x14, 0x18, 0x1f);
-        visuals.window_fill = egui::Color32::from_rgb(0x16, 0x1b, 0x23);
-        visuals.selection.bg_fill = egui::Color32::from_rgb(0x4d, 0x8e, 0xff);
-        ctx.set_visuals(visuals);
-    } else {
-        let mut visuals = egui::Visuals::light();
-        visuals.selection.bg_fill = egui::Color32::from_rgb(0x4d, 0x8e, 0xff);
-        ctx.set_visuals(visuals);
+        // Polling
+        self.row(
+            ui,
+            "Engine polling",
+            "How often the UI refreshes relay status.",
+            |ui| {
+                let mut poll = store.settings.poll_interval_ms;
+                if ui
+                    .add(
+                        egui::Slider::new(&mut poll, 250..=10_000)
+                            .logarithmic(true)
+                            .text("interval ms"),
+                    )
+                    .changed()
+                {
+                    store.settings.poll_interval_ms = poll;
+                    store.save_settings();
+                }
+                if ui
+                    .checkbox(&mut store.settings.low_power, "Low power (slower polling)")
+                    .changed()
+                {
+                    store.save_settings();
+                }
+            },
+        );
+
+        // Logs
+        self.row(
+            ui,
+            "Logs",
+            "Minimum level shown and scroll behaviour.",
+            |ui| {
+                ui.horizontal(|ui| {
+                    for level in ["debug", "info", "warn", "error"] {
+                        if ui
+                            .selectable_value(
+                                &mut store.settings.log_level,
+                                level.to_string(),
+                                level,
+                            )
+                            .changed()
+                        {
+                            store.save_settings();
+                        }
+                    }
+                });
+                if ui
+                    .checkbox(&mut store.settings.auto_scroll, "Auto-scroll")
+                    .changed()
+                {
+                    store.save_settings();
+                }
+            },
+        );
+
+        // Security note
+        self.row(
+            ui,
+            "Account security",
+            "Microsoft tokens are stored encrypted with AES-256-GCM in app storage.",
+            |_ui| {},
+        );
+
+        // About
+        self.row(
+            ui,
+            "About",
+            &format!(
+                "Bedrock Relay Client v{} — MIT licensed, written entirely in Rust.",
+                env!("CARGO_PKG_VERSION")
+            ),
+            |_ui| {},
+        );
+
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            ui.label(
+                egui::RichText::new("No analytics. No telemetry. No third-party SDKs.")
+                    .size(12.0)
+                    .color(s.outline),
+            );
+        });
+    }
+
+    fn row<R>(
+        &self,
+        ui: &mut egui::Ui,
+        name: &str,
+        desc: &str,
+        add: impl FnOnce(&mut egui::Ui) -> R,
+    ) {
+        let s = theme::scheme();
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new(name).strong().size(15.5));
+                ui.label(
+                    egui::RichText::new(desc)
+                        .size(13.0)
+                        .color(s.on_surface_variant)
+                        .wrap(),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.vertical(|ui| {
+                    add(ui);
+                });
+            });
+        });
+        ui.add_space(8.0);
     }
 }

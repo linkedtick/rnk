@@ -1,6 +1,6 @@
-//! Persistent app state: accounts, relay configurations, settings, and the
-//! UI-side log feed. Everything is stored as plain JSON next to the app's
-//! internal data directory — no credentials or tokens are ever written.
+//! Persistent app state: relay configurations, settings, and the UI-side
+//! log feed. Plain JSON in the app's internal data directory. Microsoft
+//! accounts live in `mc_auth`'s encrypted store, not here.
 
 use relay_engine::logging::{self, LogRecord};
 use serde::{Deserialize, Serialize};
@@ -20,15 +20,6 @@ pub fn now_ms() -> u64 {
 
 fn new_id(prefix: &str) -> String {
     format!("{}-{}-{}", prefix, now_ms(), SEQ.fetch_add(1, Ordering::Relaxed))
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Account {
-    pub id: String,
-    /// "microsoft" or "offline" — a label only; no credentials are stored.
-    pub kind: String,
-    pub label: String,
-    pub added_at: u64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -65,7 +56,6 @@ impl Default for Settings {
 
 pub struct Store {
     dir: PathBuf,
-    pub accounts: Vec<Account>,
     pub configs: Vec<RelayConfig>,
     pub settings: Settings,
 }
@@ -74,7 +64,6 @@ impl Store {
     pub fn load(dir: &Path) -> Self {
         let mut store = Store {
             dir: dir.to_path_buf(),
-            accounts: read_json(&dir.join("accounts.json")).unwrap_or_default(),
             configs: read_json(&dir.join("configs.json")).unwrap_or_default(),
             settings: read_json(&dir.join("settings.json")).unwrap_or_default(),
         };
@@ -83,31 +72,12 @@ impl Store {
         store
     }
 
-    pub fn save_accounts(&self) {
-        write_json(&self.dir.join("accounts.json"), &self.accounts);
-    }
-
     pub fn save_configs(&self) {
         write_json(&self.dir.join("configs.json"), &self.configs);
     }
 
     pub fn save_settings(&self) {
         write_json(&self.dir.join("settings.json"), &self.settings);
-    }
-
-    pub fn add_account(&mut self, kind: &str, label: &str) {
-        self.accounts.push(Account {
-            id: new_id("acc"),
-            kind: kind.to_string(),
-            label: label.to_string(),
-            added_at: now_ms(),
-        });
-        self.save_accounts();
-    }
-
-    pub fn remove_account(&mut self, id: &str) {
-        self.accounts.retain(|a| a.id != id);
-        self.save_accounts();
     }
 
     pub fn add_config(&mut self, name: &str, host: &str, port: u16, local_port: u16) {

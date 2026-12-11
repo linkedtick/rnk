@@ -1,105 +1,244 @@
-//! Accounts: local labels for profiles. No credentials are stored — only
-//! id/kind/label/addedAt, mirroring the previous app's account model.
+//! Accounts: real Microsoft accounts (MSA device-code sign-in), selection,
+//! token refresh, session-chain checks, rename and sign-out.
 
-use crate::state::Store;
-use super::hhmmss;
+use crate::auth_ui::AuthUi;
+use crate::theme;
+use crate::Actions;
+use eframe::egui;
 
-pub struct AccountsState {
-    add_open: bool,
-    kind_microsoft: bool,
-    label: String,
-}
+pub fn ui(ui: &mut egui::Ui, auth: &mut AuthUi, flags: &mut Actions) {
+    let s = theme::scheme();
+    if flags.add_account {
+        flags.add_account = false;
+        auth.begin_login();
+    }
+    ui.add_space(4.0);
 
-impl Default for AccountsState {
-    fn default() -> Self {
-        AccountsState {
-            add_open: false,
-            kind_microsoft: true,
-            label: String::new(),
+    if let Some(err) = &auth.load_error {
+        theme::card(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Account store unavailable")
+                    .strong()
+                    .size(15.0)
+                    .color(s.error),
+            );
+            ui.label(
+                egui::RichText::new(err.clone())
+                    .size(13.0)
+                    .color(s.on_surface_variant),
+            );
+        });
+    }
+
+    if auth.summaries.is_empty() && auth.load_error.is_none() {
+        theme::card(ui, |ui| {
+            ui.label(egui::RichText::new("No Microsoft accounts yet").strong().size(16.0));
+            ui.label(
+                egui::RichText::new(
+                    "Sign in with your Microsoft account to obtain a real Minecraft session \
+                     chain for servers.",
+                )
+                .size(13.5)
+                .color(s.on_surface_variant),
+            );
+            ui.add_space(8.0);
+            if theme::tonal_button(ui, "Sign in with Microsoft").clicked() {
+                auth.begin_login();
+            }
+        });
+    }
+
+    for acc in auth.summaries.clone() {
+        theme::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(&acc.remark).strong().size(16.0));
+                if acc.selected {
+                    ui.label(
+                        egui::RichText::new("Selected")
+                            .strong()
+                            .size(13.0)
+                            .color(s.primary),
+                    );
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if acc.owns {
+                        ui.label(
+                            egui::RichText::new("Minecraft")
+                                .strong()
+                                .size(12.5)
+                                .color(s.primary),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Not owned")
+                                .strong()
+                                .size(12.5)
+                                .color(s.error),
+                        );
+                    }
+                });
+            });
+
+            let desc = match &acc.profile {
+                Some(p) => format!("{} · {}", p.name, short(&acc.id)),
+                None => short(&acc.id),
+            };
+            ui.label(
+                egui::RichText::new(desc)
+                    .size(13.0)
+                    .color(s.on_surface_variant),
+            );
+
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if acc.selected {
+                    if theme::text_button(ui, "Deselect").clicked() {
+                        auth.deselect();
+                    }
+                } else if theme::text_button(ui, "Select").clicked() {
+                    auth.select(&acc.id);
+                }
+                if theme::text_button(ui, "Session").clicked() {
+                    auth.start_session_check(acc.id.clone());
+                }
+                if theme::text_button(ui, "Refresh").clicked() {
+                    auth.start_refresh(acc.id.clone());
+                }
+                if theme::text_button(ui, "Rename").clicked() {
+                    auth.rename_id = Some(acc.id.clone());
+                    auth.rename_text = acc.remark.clone();
+                }
+                if theme::text_button(ui, "Sign out").clicked() {
+                    auth.remove(&acc.id);
+                }
+            });
+        });
+    }
+
+    // Background-operation status (refresh / session).
+    if !auth.op_status.is_empty() {
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            ui.label(
+                egui::RichText::new(auth.op_status.clone())
+                    .size(13.0)
+                    .color(if auth.op_busy { s.primary } else { s.on_surface_variant }),
+            );
+        });
+    }
+
+    // --- Device-code sign-in dialog ---
+    let (open, err, code, url, status) = {
+        let d = &auth.dialog;
+        (
+            d.open,
+            d.error.clone(),
+            d.user_code.clone(),
+            d.url.clone(),
+            d.status.clone(),
+        )
+    };
+    if open {
+        let mut close = false;
+        egui::Window::new("Microsoft sign-in")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ui.ctx(), |ui| {
+                if let Some(err) = err {
+                    ui.label(egui::RichText::new(err).color(s.error).size(14.0));
+                    ui.add_space(8.0);
+                    if theme::text_button(ui, "Close").clicked() {
+                        close = true;
+                    }
+                } else {
+                    ui.label(
+                        egui::RichText::new(status)
+                            .size(14.0)
+                            .color(s.on_surface_variant),
+                    );
+                    if !code.is_empty() {
+                        ui.add_space(10.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new(code)
+                                    .strong()
+                                    .size(34.0)
+                                    .monospace()
+                                    .color(s.primary),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new(format!("Enter at {url}"))
+                                    .size(13.5)
+                                    .color(s.primary),
+                            );
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new("Waiting for approval…")
+                                    .size(13.0)
+                                    .weak(),
+                            );
+                        });
+                    }
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if theme::text_button(ui, "Cancel").clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                }
+            });
+        if close {
+            auth.cancel_login();
         }
     }
-}
 
-impl AccountsState {
-    pub fn ui(&mut self, ui: &mut egui::Ui, store: &mut Store) {
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new("Accounts").strong().size(22.0));
-        ui.label(
-            egui::RichText::new("Profiles are labels only — no credentials or tokens are stored.")
-                .weak()
-                .size(13.0),
-        );
-        ui.add_space(8.0);
-
-        if ui.button("＋ Add account").clicked() {
-            self.add_open = true;
-            self.label.clear();
-        }
-        ui.add_space(8.0);
-
-        if store.accounts.is_empty() {
-            ui.label(egui::RichText::new("No accounts yet.").weak());
-        }
-
-        let mut remove: Option<String> = None;
-        for account in &store.accounts {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
+    // --- Rename dialog ---
+    if let Some(id) = auth.rename_id.clone() {
+        let mut save = false;
+        let mut cancel = false;
+        egui::Window::new("Rename account")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ui.ctx(), |ui| {
+                ui.label(
+                    egui::RichText::new("Display name")
+                        .size(13.0)
+                        .color(s.outline),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut auth.rename_text)
+                        .desired_width(260.0),
+                );
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(&account.label).strong());
-                    ui.label(
-                        egui::RichText::new(format!("[{}]", account.kind))
-                            .weak()
-                            .size(12.0),
-                    );
+                    if theme::text_button(ui, "Cancel").clicked() {
+                        cancel = true;
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Remove").clicked() {
-                            remove = Some(account.id.clone());
+                        if theme::tonal_button(ui, "Save").clicked() {
+                            save = true;
                         }
-                        ui.label(
-                            egui::RichText::new(format!("added {}", hhmmss(account.added_at)))
-                                .weak()
-                                .size(11.0),
-                        );
                     });
                 });
             });
-            ui.add_space(4.0);
+        if save {
+            let name = auth.rename_text.trim().to_string();
+            if !name.is_empty() {
+                auth.rename(&id, &name);
+            }
+            auth.rename_id = None;
+        } else if cancel {
+            auth.rename_id = None;
         }
-
-        if let Some(id) = remove {
-            store.remove_account(&id);
-        }
-
-        // ---- add dialog -----------------------------------------------------
-        let mut open = self.add_open;
-        egui::Window::new("Add account")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ui.ctx(), |ui| {
-                ui.label("Kind");
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.kind_microsoft, true, "microsoft");
-                    ui.selectable_value(&mut self.kind_microsoft, false, "offline");
-                });
-                ui.add_space(6.0);
-                ui.label("Label");
-                ui.text_edit_singleline(&mut self.label);
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let can_save = !self.label.trim().is_empty();
-                    if ui.add_enabled(can_save, egui::Button::new("Save")).clicked() {
-                        let kind = if self.kind_microsoft { "microsoft" } else { "offline" };
-                        store.add_account(kind, self.label.trim());
-                        self.label.clear();
-                        self.add_open = false;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        self.add_open = false;
-                    }
-                });
-            });
-        self.add_open = open;
     }
+}
+
+fn short(id: &str) -> String {
+    id.chars().take(8).collect()
 }

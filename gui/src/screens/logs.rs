@@ -22,18 +22,13 @@ impl LogsState {
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Logs").strong().size(22.0));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Clear view").clicked() {
-                    feed.clear_view();
-                }
-            });
+            ui.add_space(18.0);
+            ui.label(
+                egui::RichText::new("Direct feed from the native engine's bounded log store.")
+                    .weak()
+                    .size(13.0),
+            );
         });
-        ui.label(
-            egui::RichText::new("Direct feed from the native engine's bounded log store.")
-                .weak()
-                .size(13.0),
-        );
         ui.add_space(6.0);
 
         // filter chips (the settings screen's minimum level is preselected)

@@ -1,276 +1,446 @@
-//! Dashboard: honest connection card backed by live engine state.
+//! Dashboard — the ProtoHax-style home screen: login alert, current
+//! account, the connection card, quick targets, and the extended FAB
+//! (Start/Stop relay).
 
-use super::uptime;
+use super::Tab;
+use crate::auth_ui::AuthUi;
 use crate::engine::{EngineHandle, Op, OpDone};
-use relay_engine::engine::EngineState;
+use crate::state::Store;
+use crate::theme;
+use eframe::egui;
+use relay_engine::engine::{EngineState, PingOutcome};
 
+#[derive(Default)]
 pub struct DashState {
-    pub host: String,
-    pub port: String,
-    pub local_port: String,
-    busy: Option<&'static str>,
-    pub last_error: Option<String>,
-    ping_result: Option<String>,
+    pub load_host: String,
+    pub load_port: String,
+    pub load_local: String,
+    pub ping_out: Option<String>,
+    pub busy: bool,
+    pub error: String,
 }
 
-impl Default for DashState {
-    fn default() -> Self {
-        DashState {
-            host: String::new(),
-            port: "19132".to_string(),
-            local_port: "19132".to_string(),
-            busy: None,
-            last_error: None,
-            ping_result: None,
+impl DashState {
+    pub fn load_target(&mut self, host: String, port: u16, local_port: u16) {
+        self.load_host = host;
+        self.load_port = port.to_string();
+        self.load_local = local_port.to_string();
+        self.ping_out = None;
+        self.error.clear();
+    }
+
+    pub fn on_op_done(&mut self, op: OpDone) {
+        self.busy = false;
+        match op {
+            OpDone::Start(Ok(())) => self.error.clear(),
+            OpDone::Start(Err(e)) => self.error = e,
+            OpDone::Stop(Ok(())) => {
+                self.error.clear();
+                self.ping_out = None;
+            }
+            OpDone::Stop(Err(e)) => self.error = e,
+            OpDone::Ping(Ok(PingOutcome {
+                rtt_ms,
+                motd,
+                server_version,
+            })) => {
+                self.ping_out = Some(format!("{rtt_ms} ms — {server_version} — {motd}"));
+            }
+            OpDone::Ping(Err(e)) => self.ping_out = Some(format!("ping failed: {e}")),
+        }
+    }
+
+    fn submit_start(&mut self, engine: &EngineHandle) {
+        let port: u16 = match self.load_port.trim().parse() {
+            Ok(p) if p > 0 => p,
+            _ => {
+                self.error = "upstream port must be a number between 1 and 65535".into();
+                return;
+            }
+        };
+        let local: u16 = match self.load_local.trim().parse() {
+            Ok(p) if p > 0 => p,
+            _ => {
+                self.error = "local port must be a number between 1 and 65535".into();
+                return;
+            }
+        };
+        let host = self.load_host.trim().to_string();
+        if host.is_empty() {
+            self.error = "server address is required".into();
+            return;
+        }
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error.clear();
+        relay_engine::logging::info(
+            "gui",
+            &format!("starting relay to {host}:{port} (local :{local})"),
+        );
+        if !engine.submit(Op::Start {
+            host: host.clone(),
+            port,
+            local_port: local,
+        }) {
+            self.busy = false;
+            self.error = "engine busy — try again".into();
+        }
+    }
+
+    fn submit_stop(&mut self, engine: &EngineHandle) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error.clear();
+        if !engine.submit(Op::Stop) {
+            self.busy = false;
+            self.error = "engine busy — try again".into();
         }
     }
 }
 
 impl DashState {
-    pub fn load_target(&mut self, host: &str, port: u16, local_port: u16) {
-        self.host = host.to_string();
-        self.port = port.to_string();
-        self.local_port = local_port.to_string();
-        self.ping_result = None;
-        self.last_error = None;
-    }
-
-    /// Applies a completed engine operation.
-    pub fn on_op_done(&mut self, done: OpDone) {
-        self.busy = None;
-        match done {
-            OpDone::Start(Ok(())) => {
-                self.last_error = None;
-            }
-            OpDone::Start(Err(err)) | OpDone::Stop(Err(err)) => {
-                self.last_error = Some(err);
-            }
-            OpDone::Stop(Ok(())) => {
-                self.last_error = None;
-            }
-            OpDone::Ping(Ok(outcome)) => {
-                self.ping_result = Some(format!(
-                    "{} ms — {} ({})",
-                    outcome.rtt_ms, outcome.server_version, outcome.motd
-                ));
-            }
-            OpDone::Ping(Err(err)) => {
-                self.ping_result = Some(format!("no reply: {err}"));
-            }
-        }
-    }
-
+    #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
-        ui: &mut egui::Ui,
+        ui: &mut eframe::egui::Ui,
         engine: &EngineHandle,
-        configs: &[crate::state::RelayConfig],
+        store: &Store,
+        auth: &AuthUi,
+        nav: &mut Tab,
     ) {
-        let snapshot = engine.status();
+        let s = theme::scheme();
+        ui.add_space(4.0);
 
-        ui.add_space(6.0);
-        ui.label(
-            egui::RichText::new("Bedrock Relay Client")
-                .strong()
-                .size(22.0),
-        );
-        ui.label(
-            egui::RichText::new("Minecraft 1.26.66  ·  Protocol 2225  ·  local relay")
-                .weak()
-                .size(13.0),
-        );
-        ui.add_space(10.0);
-
-        // ---- connection card ------------------------------------------------
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-
-            ui.horizontal(|ui| {
-                let (color, text) = match snapshot.state {
-                    EngineState::Idle => (egui::Color32::from_gray(140), "IDLE"),
-                    EngineState::Starting => (egui::Color32::from_rgb(255, 196, 0), "STARTING"),
-                    EngineState::Running => (egui::Color32::from_rgb(64, 200, 120), "RUNNING"),
-                    EngineState::Stopping => (egui::Color32::from_rgb(255, 196, 0), "STOPPING"),
-                    EngineState::Error => (egui::Color32::from_rgb(255, 92, 92), "ERROR"),
-                };
-                egui::Frame::none()
-                    .fill(color.linear_multiply(0.18))
-                    .rounding(8.0)
-                    .inner_margin(egui::Margin::symmetric(10.0, 4.0))
-                    .show(ui, |ui| {
-                        ui.colored_label(color, egui::RichText::new(text).strong().size(13.0));
+        // --- Login alert (ProtoHax LoginAlert → Accounts) ---
+        if auth.current().is_none() {
+            theme::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    // Warning triangle glyph.
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+                    let painter = ui.painter();
+                    let c = rect.center();
+                    let pts = vec![
+                        egui::pos2(c.x, c.y - 9.0),
+                        egui::pos2(c.x + 9.5, c.y + 8.0),
+                        egui::pos2(c.x - 9.5, c.y + 8.0),
+                    ];
+                    painter.add(egui::epaint::PathShape {
+                        points: pts,
+                        closed: true,
+                        fill: s.error_container,
+                        stroke: egui::Stroke::new(1.8, s.error),
                     });
-                if snapshot.state == EngineState::Running {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "listening on 127.0.0.1:{}",
-                            snapshot.local_port
-                        ))
-                        .weak(),
+                    painter.text(
+                        egui::pos2(c.x, c.y - 3.0),
+                        egui::Align2::CENTER_CENTER,
+                        "!",
+                        egui::FontId::proportional(13.0),
+                        s.error,
                     );
-                }
-            });
-
-            ui.add_space(8.0);
-
-            egui::Grid::new("conn_grid").num_columns(2).show(ui, |ui| {
-                ui.label("Server");
+                    ui.label(
+                        egui::RichText::new("Sign in required").strong().size(16.0),
+                    );
+                });
                 ui.label(
-                    egui::RichText::new(format!(
-                        "{}:{}",
-                        if snapshot.server.is_empty() {
-                            "—"
-                        } else {
-                            snapshot.server.as_str()
-                        },
-                        snapshot.server_port
-                    ))
-                    .monospace(),
+                    egui::RichText::new(
+                        "No Microsoft account is selected. Add one to authenticate with servers.",
+                    )
+                    .size(13.5)
+                    .color(s.on_surface_variant),
                 );
-                ui.end_row();
-                ui.label("Upstream target");
-                let target = if self.host.trim().is_empty() {
-                    "—".to_string()
-                } else {
-                    format!("{}:{}", self.host.trim(), self.port)
+                ui.add_space(6.0);
+                if theme::text_button(ui, "Add account").clicked() {
+                    *nav = Tab::Accounts;
+                }
+            });
+        } else if let Some(acc) = auth.current() {
+            // --- Current account card (ProtoHax: name + Selected badge) ---
+            let acc = acc.clone();
+            theme::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(&acc.remark).strong().size(16.0));
+                    if acc.selected {
+                        ui.label(
+                            egui::RichText::new("Selected").strong().size(13.0).color(s.primary),
+                        );
+                    }
+                });
+                let desc = match &acc.profile {
+                    Some(p) => format!("{} · Minecraft profile {}", p.name, short(&acc.id)),
+                    None => format!("Minecraft profile {}", short(&acc.id)),
                 };
-                ui.label(egui::RichText::new(target).monospace());
-                ui.end_row();
-                ui.label("Peers");
-                ui.label(snapshot.peers.to_string());
-                ui.end_row();
-                ui.label("Packets in / out");
-                ui.label(format!("{} / {}", snapshot.packets_in, snapshot.packets_out));
-                ui.end_row();
-                ui.label("Bytes in / out");
-                ui.label(format!("{} / {}", snapshot.bytes_in, snapshot.bytes_out));
-                ui.end_row();
-                if snapshot.state == EngineState::Running {
-                    ui.label("Uptime");
-                    ui.label(uptime(snapshot.uptime_ms));
-                    ui.end_row();
-                }
-            });
-
-            if let Some(err) = snapshot.error.as_deref().or(self.last_error.as_deref()) {
-                ui.add_space(4.0);
-                ui.colored_label(
-                    egui::Color32::from_rgb(255, 92, 92),
-                    egui::RichText::new(err).size(13.0),
+                ui.label(
+                    egui::RichText::new(desc)
+                        .size(13.0)
+                        .color(s.on_surface_variant),
                 );
-            }
-
-            ui.add_space(10.0);
-
-            // ---- target inputs ---------------------------------------------
-            ui.horizontal(|ui| {
-                ui.label("Host");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.host)
-                        .hint_text("play.example.com")
-                        .desired_width(170.0),
-                );
-                ui.label("Port");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.port)
-                        .desired_width(64.0),
-                );
-                ui.label("Local");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.local_port)
-                        .desired_width(64.0),
-                );
-            });
-
-            ui.add_space(8.0);
-
-            // ---- actions ----------------------------------------------------
-            ui.horizontal(|ui| {
-                let running = matches!(
-                    snapshot.state,
-                    EngineState::Running | EngineState::Starting | EngineState::Stopping
-                );
-                let busy = self.busy.is_some() || engine.busy();
-
-                let start = ui.add_enabled(
-                    !busy && !running && !self.host.trim().is_empty(),
-                    egui::Button::new("Start relay"),
-                );
-                let stop = ui.add_enabled(
-                    !busy && matches!(snapshot.state, EngineState::Running | EngineState::Starting),
-                    egui::Button::new("Stop"),
-                );
-                let ping = ui.add_enabled(
-                    !busy && !self.host.trim().is_empty(),
-                    egui::Button::new("Ping server"),
-                );
-
-                if start.clicked() {
-                    match (
-                        self.port.trim().parse::<u16>(),
-                        self.local_port.trim().parse::<u16>(),
-                    ) {
-                        (Ok(port), Ok(local_port)) => {
-                            self.last_error = None;
-                            self.ping_result = None;
-                            let host = self.host.trim().to_string();
-                            if engine.submit(Op::Start { host, port, local_port }) {
-                                self.busy = Some("starting");
-                            }
-                        }
-                        _ => {
-                            self.last_error = Some("port must be a number between 1 and 65535".into());
-                        }
-                    }
-                }
-                if stop.clicked() && engine.submit(Op::Stop) {
-                    self.busy = Some("stopping");
-                }
-                if ping.clicked() {
-                    let host = self.host.trim().to_string();
-                    if let Ok(port) = self.port.trim().parse::<u16>() {
-                        if engine.submit(Op::Ping { host, port }) {
-                            self.busy = Some("pinging");
-                            self.ping_result = None;
-                        }
-                    } else {
-                        self.ping_result = Some("port must be a number".into());
-                    }
-                }
-
-                if let Some(busy) = self.busy {
-                    ui.label(egui::RichText::new(format!("{busy}…")).weak());
-                }
-            });
-
-            if let Some(result) = &self.ping_result {
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(result).weak().size(13.0));
-            }
-        });
-
-        // ---- saved configs shortcut -----------------------------------------
-        if !configs.is_empty() {
-            ui.add_space(12.0);
-            ui.label(egui::RichText::new("Quick targets").strong());
-            ui.horizontal_wrapped(|ui| {
-                for cfg in configs.iter().take(8) {
-                    let text = format!("{} ({}:{})", cfg.name, cfg.host, cfg.port);
-                    if ui.button(text).clicked() {
-                        self.load_target(&cfg.host, cfg.port, cfg.local_port);
-                    }
+                ui.add_space(6.0);
+                if theme::text_button(ui, "Manage account").clicked() {
+                    *nav = Tab::Accounts;
                 }
             });
         }
 
-        ui.add_space(12.0);
-        ui.label(
-            egui::RichText::new(
-                "The relay forwards local Minecraft traffic to the target server. \
-                 Every state shown here is read live from the native engine.",
-            )
-            .weak()
-            .size(12.0),
-        );
+        // --- Connection card ---
+        theme::card(ui, |ui| {
+            let status = engine.status();
+            let running = status.state == EngineState::Running;
+            ui.horizontal(|ui| {
+                let (label, color) = if !self.error.is_empty() && !running {
+                    ("Error", s.error)
+                } else if running {
+                    ("Connected", s.primary)
+                } else if self.busy {
+                    ("Working…", s.primary)
+                } else {
+                    ("Disconnected", s.on_surface_variant)
+                };
+                // Status pill.
+                let pill = egui::Frame::none()
+                    .fill(if running {
+                        s.primary_container
+                    } else {
+                        s.surface_container_high
+                    })
+                    .rounding(14.0)
+                    .inner_margin(egui::Margin::symmetric(12.0, 6.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let (r, _) =
+                                ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                            ui.painter().circle_filled(r.center(), 4.0, color);
+                            ui.label(
+                                egui::RichText::new(label)
+                                    .strong()
+                                    .size(14.0)
+                                    .color(if running { s.on_primary_container } else { color }),
+                            );
+                        });
+                    });
+                let _ = pill;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new("MC 1.26.66 · protocol 2225")
+                            .size(12.0)
+                            .color(s.outline),
+                    );
+                });
+            });
+
+            if !self.error.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(&self.error)
+                        .size(13.0)
+                        .color(s.error),
+                );
+            }
+
+            ui.add_space(8.0);
+
+            // Details grid.
+            egui::Grid::new("conn_grid")
+                .num_columns(2)
+                .spacing([16.0, 3.0])
+                .show(ui, |ui| {
+                    let row = |ui: &mut egui::Ui, k: &str, v: String| {
+                        ui.label(
+                            egui::RichText::new(k).size(13.5).color(s.on_surface_variant),
+                        );
+                        ui.label(egui::RichText::new(v).size(13.5).monospace());
+                        ui.end_row();
+                    };
+                    row(ui, "Server", status.server.clone());
+                    row(
+                        ui,
+                        "Upstream",
+                        if status.server_port > 0 {
+                            format!(":{}", status.server_port)
+                        } else {
+                            "—".into()
+                        },
+                    );
+                    row(ui, "Peers", status.peers.to_string());
+                    row(
+                        ui,
+                        "Packets",
+                        format!("{} in / {} out", status.packets_in, status.packets_out),
+                    );
+                    row(
+                        ui,
+                        "Bytes",
+                        format!(
+                            "{} in / {} out",
+                            crate::screens::bytes(status.bytes_in),
+                            crate::screens::bytes(status.bytes_out)
+                        ),
+                    );
+                    row(ui, "Uptime", crate::screens::uptime(status.uptime_ms));
+                });
+
+            ui.add_space(8.0);
+
+            // Inputs — stacked to stay readable on narrow screens.
+            ui.label(
+                egui::RichText::new("Server address").size(12.5).color(s.outline),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.load_host)
+                    .hint_text("play.example.net")
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("Port").size(12.5).color(s.outline));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.load_port)
+                            .hint_text("19132")
+                            .desired_width(ui.available_width() * 0.45),
+                    );
+                });
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("Local port").size(12.5).color(s.outline));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.load_local)
+                            .hint_text("19133")
+                            .desired_width(ui.available_width()),
+                    );
+                });
+            });
+
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if theme::text_button(ui, "Ping server").clicked() && !self.busy {
+                    let host = self.load_host.trim().to_string();
+                    let port: u16 = self.load_port.trim().parse().unwrap_or(19132);
+                    if !host.is_empty() {
+                        self.busy = true;
+                        self.ping_out = Some("pinging…".into());
+                        if !engine.submit(Op::Ping {
+                            host: host.clone(),
+                            port,
+                        }) {
+                            self.busy = false;
+                            self.ping_out = Some("engine busy".into());
+                        }
+                    }
+                }
+                if let Some(out) = &self.ping_out {
+                    ui.label(egui::RichText::new(out).size(12.5).weak());
+                }
+            });
+        });
+
+        // --- Quick targets ---
+        if !store.configs.is_empty() {
+            theme::card(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("Quick targets")
+                        .strong()
+                        .size(13.5)
+                        .color(s.on_surface_variant),
+                );
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    for cfg in &store.configs {
+                        if theme::tonal_button(ui, &cfg.name).clicked() {
+                            self.load_target(cfg.host.clone(), cfg.port, cfg.local_port);
+                        }
+                    }
+                });
+            });
+        }
+
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            ui.label(
+                egui::RichText::new(
+                    "Relay only forwards traffic between your device and the server you choose.",
+                )
+                .size(12.0)
+                .color(s.outline),
+            );
+        });
+
+        // --- Extended FAB (Start / Stop) ---
+        let status = engine.status();
+        let running = status.state == EngineState::Running;
+        let label = if running { "Stop relay" } else { "Start relay" };
+        let fill = if running {
+            s.tertiary_container
+        } else {
+            s.primary_container
+        };
+        let fg = if running {
+            s.on_tertiary_container
+        } else {
+            s.on_primary_container
+        };
+        egui::Area::new(egui::Id::new("fab"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -16.0])
+            .show(ui.ctx(), |ui| {
+                let galley = ui.ctx().fonts(|f| {
+                    f.layout_no_wrap(
+                        label.to_string(),
+                        egui::FontId::proportional(15.0),
+                        fg,
+                    )
+                });
+                let w = 16.0 + 22.0 + 10.0 + galley.size().x + 18.0;
+                let size = egui::vec2(w.max(140.0), 50.0);
+                let (rect, resp) = ui.allocate_painter(size, egui::Sense::click());
+                let painter = ui.painter();
+                let bg = if resp.hovered() {
+                    egui::Color32::from_rgb(
+                        (fill.r() as u16 + 14).min(255) as u8,
+                        (fill.g() as u16 + 14).min(255) as u8,
+                        (fill.b() as u16 + 14).min(255) as u8,
+                    )
+                } else {
+                    fill
+                };
+                painter.rect_filled(rect, 16.0, bg);
+                // Icon: play triangle or stop square.
+                let icon_c = egui::pos2(rect.left() + 16.0 + 11.0, rect.center().y);
+                if running {
+                    painter.rect_filled(
+                        egui::Rect::from_center_size(icon_c, egui::vec2(16.0, 16.0)),
+                        2.0,
+                        fg,
+                    );
+                } else {
+                    painter.add(egui::epaint::PathShape {
+                        points: vec![
+                            egui::pos2(icon_c.x - 6.0, icon_c.y - 9.0),
+                            egui::pos2(icon_c.x + 9.0, icon_c.y),
+                            egui::pos2(icon_c.x - 6.0, icon_c.y + 9.0),
+                        ],
+                        closed: true,
+                        fill: fg,
+                        stroke: egui::Stroke::NONE,
+                    });
+                }
+                painter.galley(
+                    egui::pos2(rect.left() + 16.0 + 22.0 + 10.0, rect.center().y - galley.size().y / 2.0),
+                    galley,
+                );
+                if resp.clicked() {
+                    if running {
+                        self.submit_stop(engine);
+                    } else {
+                        self.submit_start(engine);
+                    }
+                }
+                resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            });
     }
+}
+
+fn short(id: &str) -> String {
+    id.chars().take(8).collect()
 }
