@@ -15,10 +15,10 @@ use p384::pkcs8::{DecodePrivateKey, EncodePrivateKey};
 use crate::flow::{
     build_chain_head, chain_request, device_code, entitlements, minecraft_login,
     minecraft_profile, poll_token, refresh_tokens, xbox_user_token, xsts_authorize, PollOutcome,
-    CLIENT_ANDROID, CLIENT_VERSION, RP_MC_SERVICES, RP_MULTIPLAYER,
+    CLIENT_ANDROID, RP_MC_SERVICES, RP_MULTIPLAYER,
 };
 use crate::store::{now_ms, Account, AccountSummary, Document, TokenBlob};
-use crate::CHAIN_MAX_AGE_MS;
+use crate::{CHAIN_MAX_AGE_MS, CLIENT_VERSION};
 
 #[derive(Debug, Clone)]
 pub enum LoginUpdate {
@@ -383,7 +383,7 @@ impl AuthManager {
                     .map_err(|e| format!("stored client key invalid: {e}"))?,
                 None => SigningKey::random(&mut rand::thread_rng()),
             };
-            let spki = key_verifying_spki_b64(&key)?;
+            let spki = key_verifying_spki_b64(&key).map_err(|e| e.to_string())?;
             let chain = chain_request(&xsts_mp, &spki, CLIENT_VERSION)
                 .map_err(|e| format!("session chain failed: {}", e.message))?;
             // Validate the head builds before declaring the session ready.

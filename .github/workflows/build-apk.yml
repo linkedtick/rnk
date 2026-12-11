@@ -71,13 +71,13 @@ jobs:
           # The live Microsoft device-code probe runs in its own tolerant
           # step below; skip it here so a blocked endpoint cannot fail CI.
           (cd mc_auth && cargo test -- --skip device_code_live_probe) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/mc-auth-tests.log || {
-            ERRS=$(grep -E "^error(\[|:)|^error$|test result: FAILED|panicked at" /tmp/mc-auth-tests.log | head -n 9 || true)
+            ERRS=$(grep -E "^error(\[|:)|^error$|test result: FAILED|panicked at|^  --> |expected .* found|the trait bound|unresolved import|couldn't convert" /tmp/mc-auth-tests.log | head -n 9 || true)
             if [ -z "$ERRS" ]; then ERRS=$(tail -n 9 /tmp/mc-auth-tests.log || true); fi
             printf '%s\n' "$ERRS" | sed 's/^/::error::/' || true
             exit 1
           }
           (cd mc_net && cargo test) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/mc-net-tests.log || {
-            ERRS=$(grep -E "^error(\[|:)|^error$|test result: FAILED|panicked at" /tmp/mc-net-tests.log | head -n 9 || true)
+            ERRS=$(grep -E "^error(\[|:)|^error$|test result: FAILED|panicked at|^  --> |expected .* found|the trait bound|unresolved import|couldn't convert" /tmp/mc-net-tests.log | head -n 9 || true)
             if [ -z "$ERRS" ]; then ERRS=$(tail -n 9 /tmp/mc-net-tests.log || true); fi
             printf '%s\n' "$ERRS" | sed 's/^/::error::/' || true
             exit 1

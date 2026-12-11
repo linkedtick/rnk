@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use p384::ecdsa::{Signature, SigningKey};
 use p384::pkcs8::EncodePublicKey;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 /// Official Minecraft Bedrock Android title client (live-verified device
@@ -151,7 +151,7 @@ pub enum PollOutcome {
     SlowDown,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenSet {
     pub access_token: String,
     #[serde(default)]
@@ -226,7 +226,7 @@ pub fn refresh_tokens(cfg: &ClientConfig, refresh_token: &str) -> Result<TokenSe
 // 2. Xbox Live user token (RPS with the MSA access token)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct XblToken {
     pub token: String,
     #[serde(default)]
@@ -356,7 +356,7 @@ pub fn xsts_authorize(user_token: &str, relying_party: &str) -> Result<XstsToken
 // 4. Minecraft services: login, profile, entitlements
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McToken {
     pub access_token: String,
     #[serde(default)]
@@ -407,7 +407,7 @@ pub fn minecraft_login(xsts: &XstsToken) -> Result<McToken, AuthError> {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Profile {
     pub id: String,
     pub name: String,

@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Key};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
@@ -112,7 +112,7 @@ impl TokenBlob {
         rand::thread_rng().fill_bytes(&mut nonce);
         let ct = cipher
             .encrypt(
-                &nonce,
+                Nonce::from_slice(&nonce),
                 Payload { msg: &plaintext, aad: AAD },
             )
             .map_err(|e| format!("account encrypt: {e}"))?;
@@ -133,7 +133,7 @@ impl TokenBlob {
         let (nonce, ct) = raw.split_at(12);
         let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&self.key));
         let plaintext = cipher
-            .decrypt(nonce, Payload { msg: ct, aad: AAD })
+            .decrypt(Nonce::from_slice(nonce), Payload { msg: ct, aad: AAD })
             .map_err(|_| "account store failed to decrypt (wrong key or corrupted file)".to_string())?;
         serde_json::from_slice(&plaintext).map_err(|e| format!("account parse: {e}"))
     }
