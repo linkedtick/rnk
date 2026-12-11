@@ -75,7 +75,7 @@ pub async fn scan_targets(targets: &[SocketAddr], timeout: Duration) -> Vec<LanS
                 if payload.first() != Some(&crate::raknet::UNCONNECTED_PONG) {
                     continue;
                 }
-                let Ok(pong) = parse_unconnected_pong(payload) else { continue };
+                let Ok(_pong) = parse_unconnected_pong(payload) else { continue };
                 let Some(info) = pong_info(payload) else { continue };
                 let advertised = info.port_v4.and_then(|p| {
                     match from.ip() {

@@ -123,11 +123,13 @@ jobs:
               # Strip color, then emit only error lines (annotations are
               # capped per step at ~10; guard everything under `set -e`).
               sed 's/\x1b\[[0-9;]*m//g' /tmp/rust-build.log > /tmp/rust-clean.log || true
-              ERRS=$(grep -E "^error(\[|:)|^error$|^[[:space:]]+--> |^[[:space:]]+note: |linking with" /tmp/rust-clean.log | head -n 9 || true)
-              if [ -z "$ERRS" ]; then
-                ERRS=$(tail -n 9 /tmp/rust-clean.log || true)
+              BLOCK=$(grep -B1 -A8 -E "^error(\[|:)|^error$|linking with" /tmp/rust-clean.log | head -n 140 || true)
+              if [ -z "$BLOCK" ]; then
+                BLOCK=$(tail -n 60 /tmp/rust-clean.log || true)
               fi
-              printf '%s\n' "$ERRS" | sed 's/^/::error::/' || true
+              JOINT=$(printf '%s\n' "$BLOCK" | tr '\n' '|' | cut -c1-3400)
+              printf '::error::Rust build failed: %s\n' "$JOINT" || true
+              { echo '### Rust build failure'; echo '```'; printf '%s\n' "$BLOCK"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
               exit 1
             }
           cd ..
