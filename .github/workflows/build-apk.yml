@@ -83,8 +83,8 @@ jobs:
             -o ../app/src/main/jniLibs \
             build --release \
             2>&1 | tee /tmp/rust-build.log || {
-              echo "Rust build failed; last lines follow."
-              tail -n 60 /tmp/rust-build.log | sed 's/^/::error::/'
+              echo "Rust build failed; errors follow."
+              { head -n 40 /tmp/rust-build.log; echo "..."; tail -n 40 /tmp/rust-build.log; } | sed 's/^/::error::/'
               exit 1
             }
           cd ..

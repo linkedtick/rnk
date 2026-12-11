@@ -1,11 +1,12 @@
-//! JNI surface of the Bedrock Relay engine.
+//! Bedrock Relay engine: JNI surface (legacy bridge) plus the core relay
+//! implementation that the Rust GUI links in-process.
 //!
-//! Every exported function returns a JSON envelope that the Kotlin layer
-//! parses — no status value is ever synthesized on this side of the bridge.
+//! Every exported JNI function returns a JSON envelope — no status value
+//! is ever synthesized on this side of the bridge.
 
-mod engine;
-mod logging;
-mod protocol;
+pub mod engine;
+pub mod logging;
+pub mod protocol;
 
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
