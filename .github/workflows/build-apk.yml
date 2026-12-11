@@ -118,6 +118,10 @@ jobs:
           ls -la "$OUT"
 
       - name: Upload APK artifact
+        # The build itself has succeeded at this point. Artifact storage is
+        # account-level: when GitHub's quota is exhausted uploads fail until
+        # usage is recalculated (every 6-12 hours), so don't redden the run.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: BedrockRelay-debug-apk
