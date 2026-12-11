@@ -44,7 +44,7 @@ gui/                          # eframe/egui application (the entire UI)
 │                             #   LogFeed tailing the engine's shared log store
 └── src/screens/              # dashboard, accounts, configs, logs, settings
 
-rust-engine/                  # crate "relay_engine" (cdylib + rlib)
+rust-engine/                  # crate "relay_engine" (rlib, linked in-process by gui)
 ├── src/protocol.rs           # MC 1.26.66 / protocol 2225 + RakNet constants
 ├── src/engine.rs             # real UDP relay: two worker threads, atomic hot-path
 │                             #   counters, RakNet unconnected ping

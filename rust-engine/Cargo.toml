@@ -6,8 +6,10 @@ description = "Native UDP relay engine for the Bedrock Relay Client (Minecraft 1
 license = "MIT"
 
 [lib]
-# cdylib produces librelay_engine.so for Android; rlib keeps `cargo check`/tests easy.
-crate-type = ["cdylib", "rlib"]
+# Plain rlib: the GUI links the engine in-process. A cdylib would ship a
+# second, unused .so per ABI (the legacy JNI bridge is compiled in but
+# never loaded by the NativeActivity app).
+crate-type = ["rlib"]
 
 [dependencies]
 jni = "0.21"
