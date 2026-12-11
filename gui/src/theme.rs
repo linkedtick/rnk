@@ -138,13 +138,10 @@ pub fn apply_theme(ctx: &egui::Context, dark_theme: bool) {
     visuals.selection.bg_fill = s.primary;
     visuals.selection.stroke = egui::Stroke::new(1.0, s.on_primary);
     visuals.widgets.noninteractive.bg_fill = s.surface_container_high;
-    visuals.widgets.noninteractive.fg_strokes = egui::Stroke::new(1.0, s.on_surface_variant);
     visuals.widgets.inactive.bg_fill = s.surface_container_high;
     visuals.widgets.inactive.weak_bg_fill = s.surface_container_high;
-    visuals.widgets.inactive.fg_strokes = egui::Stroke::new(1.0, s.on_surface);
     visuals.widgets.hovered.bg_fill = s.surface_container_high;
     visuals.widgets.active.bg_fill = s.primary_container;
-    visuals.widgets.active.fg_strokes = egui::Stroke::new(1.5, s.on_primary_container);
     visuals.popup_shadow = egui::epaint::Shadow::NONE;
     visuals.window_shadow = egui::epaint::Shadow::NONE;
     ctx.set_visuals(visuals);

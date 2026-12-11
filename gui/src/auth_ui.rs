@@ -121,7 +121,8 @@ impl AuthUi {
 
     /// Drains login-worker updates into the dialog state.
     pub fn poll(&mut self) {
-        let Some(handle) = &mut self.handle else { return };
+        let Some(mut handle) = self.handle.take() else { return };
+        let mut finished = false;
         while let Some(update) = handle.poll() {
             match update {
                 LoginUpdate::AwaitingUser { user_code, url } => {
@@ -137,15 +138,19 @@ impl AuthUi {
                 }
                 LoginUpdate::Success { .. } => {
                     self.dialog.open = false;
-                    self.handle = None;
+                    finished = true;
                     self.op_status = "signed in".into();
-                    self.refresh_summaries();
                 }
                 LoginUpdate::Failed { message } => {
                     self.dialog.error = Some(message);
-                    self.handle = None;
+                    finished = true;
                 }
             }
+        }
+        if finished {
+            self.refresh_summaries();
+        } else {
+            self.handle = Some(handle);
         }
     }
 

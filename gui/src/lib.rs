@@ -103,7 +103,7 @@ impl eframe::App for RelayApp {
             let st = engine::engine().status();
             let s = theme::scheme();
             let color = match st.state {
-                relay_engine::engine::EngineState::Running => egui::Color32::from_rgb(0x2A4A7F),
+                relay_engine::engine::EngineState::Running => egui::Color32::from_rgb(0x2A, 0x4A, 0x7F),
                 relay_engine::engine::EngineState::Error => s.error_container,
                 _ => s.background,
             };

@@ -169,9 +169,9 @@ impl DashState {
                         );
                     }
                 });
-                let desc = match &acc.profile {
-                    Some(p) => format!("{} · Minecraft profile {}", p.name, short(&acc.id)),
-                    None => format!("Minecraft profile {}", short(&acc.id)),
+                let desc = match &acc.gamertag {
+                    Some(name) => format!("{} · profile {}", name, short(&acc.id)),
+                    None => format!("profile {}", short(&acc.id)),
                 };
                 ui.label(
                     egui::RichText::new(desc)
@@ -428,6 +428,7 @@ impl DashState {
                 painter.galley(
                     egui::pos2(rect.left() + 16.0 + 22.0 + 10.0, rect.center().y - galley.size().y / 2.0),
                     galley,
+                    fg,
                 );
                 if resp.clicked() {
                     if running {

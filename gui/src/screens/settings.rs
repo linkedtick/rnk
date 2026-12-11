@@ -132,8 +132,7 @@ impl SettingsState {
                 ui.label(
                     egui::RichText::new(desc)
                         .size(13.0)
-                        .color(s.on_surface_variant)
-                        .wrap(),
+                        .color(s.on_surface_variant),
                 );
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
