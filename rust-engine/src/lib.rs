@@ -34,8 +34,9 @@ fn error_reply(env: &mut JNIEnv, message: impl AsRef<str>) -> jstring {
 }
 
 fn read_string(env: &mut JNIEnv, value: &JString) -> String {
+    // jni0.21: get_string returns JavaStr, which converts via From<JavaStr> for String.
     env.get_string(value)
-        .map(|s| s.to_string_lossy().into_owned())
+        .map(String::from)
         .unwrap_or_default()
 }
 
