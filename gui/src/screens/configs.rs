@@ -220,7 +220,7 @@ impl ServersState {
         // --- Row menu (modal) ---
         if self.menu.is_some() {
             let full = ui.max_rect();
-            let (_r, resp) = ui.allocate_rect(full, egui::Sense::click());
+            let resp = ui.allocate_rect(full, egui::Sense::click());
             if resp.clicked() {
                 self.menu = None;
             }

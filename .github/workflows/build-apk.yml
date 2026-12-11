@@ -127,7 +127,7 @@ jobs:
               if [ -z "$BLOCK" ]; then
                 BLOCK=$(tail -n 60 /tmp/rust-clean.log || true)
               fi
-              JOINT=$(printf '%s\n' "$BLOCK" | tr '\n' '|' | cut -c1-3400)
+              JOINT=$(printf '%s\n' "$BLOCK" | tr '\n' '|' | cut -c1-5000)
               printf '::error::Rust build failed: %s\n' "$JOINT" || true
               { echo '### Rust build failure'; echo '```'; printf '%s\n' "$BLOCK"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
               exit 1

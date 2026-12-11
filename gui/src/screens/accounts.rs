@@ -61,7 +61,7 @@ pub fn ui(ui: &mut egui::Ui, auth: &mut AuthUi, flags: &mut Actions) {
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if acc.owns {
+                    if !acc.owns.is_empty() {
                         ui.label(
                             egui::RichText::new("Minecraft")
                                 .strong()
@@ -79,8 +79,8 @@ pub fn ui(ui: &mut egui::Ui, auth: &mut AuthUi, flags: &mut Actions) {
                 });
             });
 
-            let desc = match &acc.profile {
-                Some(p) => format!("{} · {}", p.name, short(&acc.id)),
+            let desc = match &acc.gamertag {
+                Some(name) => format!("{} · {}", name, short(&acc.id)),
                 None => short(&acc.id),
             };
             ui.label(

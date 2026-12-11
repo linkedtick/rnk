@@ -132,7 +132,7 @@ impl DashState {
                         points: pts,
                         closed: true,
                         fill: s.error_container,
-                        stroke: egui::Stroke::new(1.8, s.error),
+                        stroke: egui::Stroke::new(1.8, s.error).into(),
                     });
                     painter.text(
                         egui::pos2(c.x, c.y - 3.0),
@@ -393,7 +393,7 @@ impl DashState {
                 });
                 let w = 16.0 + 22.0 + 10.0 + galley.size().x + 18.0;
                 let size = egui::vec2(w.max(140.0), 50.0);
-                let (rect, resp) = ui.allocate_painter(size, egui::Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
                 let painter = ui.painter();
                 let bg = if resp.hovered() {
                     egui::Color32::from_rgb(
@@ -422,7 +422,7 @@ impl DashState {
                         ],
                         closed: true,
                         fill: fg,
-                        stroke: egui::Stroke::NONE,
+                        stroke: egui::Stroke::NONE.into(),
                     });
                 }
                 painter.galley(

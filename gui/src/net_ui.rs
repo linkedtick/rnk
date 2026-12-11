@@ -2,7 +2,6 @@
 //! per-server ping checks, delivered to the render thread over channels.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
@@ -57,11 +56,26 @@ impl NetUi {
         });
     }
 
-    /// Async single-server ping with measured RTT; the latest ping wins.
-    pub fn start_ping(&mut self, key: String, addr: SocketAddr) {
+    /// Async single-server ping (host resolved inside the runtime) with
+    /// measured RTT; the latest ping wins.
+    pub fn start_ping(&mut self, key: String, host: String, port: u16) {
         let (tx, rx) = mpsc::channel();
         self.ping_rx = Some(rx);
         self.rt.spawn(async move {
+            let addr = tokio::net::lookup_host((host.as_str(), port))
+                .await
+                .ok()
+                .and_then(|mut it| it.next());
+            let Some(addr) = addr else {
+                let _ = tx.send((
+                    key,
+                    PingResult {
+                        ok: false,
+                        text: format!("cannot resolve {host}:{port}"),
+                    },
+                ));
+                return;
+            };
             let result = match mc_net::ping_server(addr, Duration::from_millis(2000)).await {
                 Ok(ping) => {
                     let text = match &ping.info {
