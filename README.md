@@ -82,7 +82,7 @@ cd gui && cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jni
 ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`. For desktop development,
 `cd gui && cargo run` opens the same UI in a window.
 
-A pre-built APK is published with release **v1.0.0** (raw link in the release notes).
+A pre-built APK is published with release **v1.1.0** (raw link in the release notes).
 
 ## Permissions
 

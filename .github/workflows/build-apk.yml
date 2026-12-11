@@ -180,8 +180,8 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          cp BedrockRelay-debug-*.apk BedrockRelay-v1.0.0.apk
-          git add BedrockRelay-v1.0.0.apk
+          cp BedrockRelay-debug-*.apk BedrockRelay-v1.1.0.apk
+          git add BedrockRelay-v1.1.0.apk
           if git diff --cached --quiet; then
             echo "::notice::APK unchanged — nothing to publish"
           else
