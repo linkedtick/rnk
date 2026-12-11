@@ -379,7 +379,7 @@ impl ServersState {
         dash.load_target(host.clone(), port, local_port);
         dash.busy = true;
         dash.error.clear();
-        relay_engine::logging::info("servers", &format!("join requested: {label} ({host}:{port})"));
+        relay_engine::log_info!("servers", "join requested: {label} ({host}:{port})");
         if engine.submit(Op::Start {
             host,
             port,

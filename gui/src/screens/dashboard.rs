@@ -75,9 +75,9 @@ impl DashState {
         }
         self.busy = true;
         self.error.clear();
-        relay_engine::logging::info(
+        relay_engine::log_info!(
             "gui",
-            &format!("starting relay to {host}:{port} (local :{local})"),
+            "starting relay to {host}:{port} (local :{local})"
         );
         if !engine.submit(Op::Start {
             host: host.clone(),

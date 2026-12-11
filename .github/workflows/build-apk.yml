@@ -71,15 +71,19 @@ jobs:
           # The live Microsoft device-code probe runs in its own tolerant
           # step below; skip it here so a blocked endpoint cannot fail CI.
           (cd mc_auth && cargo test -- --skip device_code_live_probe) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/mc-auth-tests.log || {
-            ERRS=$(grep -E "^error(\[|:)|^error$|test result: FAILED|panicked at|^  --> |expected .* found|the trait bound|unresolved import|couldn't convert" /tmp/mc-auth-tests.log | head -n 9 || true)
-            if [ -z "$ERRS" ]; then ERRS=$(tail -n 9 /tmp/mc-auth-tests.log || true); fi
-            printf '%s\n' "$ERRS" | sed 's/^/::error::/' || true
+            BLOCK=$(grep -B1 -A7 -E "^error(\[|:)|^error$|test result: FAILED|panicked at" /tmp/mc-auth-tests.log | head -n 70 || true)
+            if [ -z "$BLOCK" ]; then BLOCK=$(tail -n 40 /tmp/mc-auth-tests.log || true); fi
+            JOINT=$(printf '%s\n' "$BLOCK" | sed 's/%/%25/g' | awk 'NR>1{printf "%0A"} {printf "%s", $0}')
+            printf '::error::mc_auth tests failed%%0A%s\n' "$JOINT" || true
+            { echo '### mc_auth host tests'; echo '```'; printf '%s\n' "$BLOCK"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
             exit 1
           }
           (cd mc_net && cargo test) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/mc-net-tests.log || {
-            ERRS=$(grep -E "^error(\[|:)|^error$|test result: FAILED|panicked at|^  --> |expected .* found|the trait bound|unresolved import|couldn't convert" /tmp/mc-net-tests.log | head -n 9 || true)
-            if [ -z "$ERRS" ]; then ERRS=$(tail -n 9 /tmp/mc-net-tests.log || true); fi
-            printf '%s\n' "$ERRS" | sed 's/^/::error::/' || true
+            BLOCK=$(grep -B1 -A7 -E "^error(\[|:)|^error$|test result: FAILED|panicked at" /tmp/mc-net-tests.log | head -n 70 || true)
+            if [ -z "$BLOCK" ]; then BLOCK=$(tail -n 40 /tmp/mc-net-tests.log || true); fi
+            JOINT=$(printf '%s\n' "$BLOCK" | sed 's/%/%25/g' | awk 'NR>1{printf "%0A"} {printf "%s", $0}')
+            printf '::error::mc_net tests failed%%0A%s\n' "$JOINT" || true
+            { echo '### mc_net host tests'; echo '```'; printf '%s\n' "$BLOCK"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
             exit 1
           }
           echo "::notice::mc_auth + mc_net host tests passed"

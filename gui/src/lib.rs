@@ -63,7 +63,7 @@ impl RelayApp {
         let store = Store::load(&data_dir());
         theme::apply_theme(&cc.egui_ctx, store.settings.dark_theme);
 
-        relay_engine::logging::info("gui", "started (rust gui)");
+        relay_engine::log_info!("gui", "started (rust gui)");
         let engine = engine::EngineHandle::start_worker();
         let logs = LogFeed::new();
 
