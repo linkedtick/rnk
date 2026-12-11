@@ -33,7 +33,7 @@ jobs:
         id: ndk
         uses: nttld/setup-ndk@v1
         with:
-          ndk-version: r27
+          ndk-version: r27d
           add-to-path: false
 
       - name: Cache cargo-ndk binary
@@ -52,21 +52,48 @@ jobs:
         with:
           workspaces: rust-engine
 
+      - name: Environment diagnostics
+        run: |
+          echo "::notice::rustc $(rustc --version)"
+          echo "::notice::cargo $(cargo --version)"
+          echo "::notice::cargo-ndk $(cargo ndk --version 2>&1 | head -1)"
+          echo "::notice::java $(java -version 2>&1 | head -1)"
+          echo "::notice::NDK_HOME=${ANDROID_NDK_HOME:-unset} path=${{ steps.ndk.outputs.ndk-path }}"
+          rustup target list --installed | sed 's/^/::notice::target /'
+
       - name: Build native relay engine (librelay_engine.so)
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
+          set -o pipefail
+          # Fallback NDK discovery if the action output is empty.
+          if [ -z "$ANDROID_NDK_HOME" ] || [ ! -d "$ANDROID_NDK_HOME" ]; then
+            ANDROID_NDK_HOME=$(ls -d "${ANDROID_ROOT:-/usr/local/lib/android/sdk}"/ndk/* 2>/dev/null | sort -V | tail -1)
+            export ANDROID_NDK_HOME
+          fi
+          echo "::notice::using NDK at ${ANDROID_NDK_HOME:-<none>}"
           cargo ndk \
             -t arm64-v8a \
             -t armeabi-v7a \
             -t x86_64 \
             -o app/src/main/jniLibs \
-            build --release --manifest-path rust-engine/Cargo.toml
+            build --release --manifest-path rust-engine/Cargo.toml \
+            2>&1 | tee /tmp/rust-build.log || {
+              echo "Rust build failed; last lines follow."
+              tail -n 60 /tmp/rust-build.log | sed 's/^/::error::/'
+              exit 1
+            }
           echo "Packaged native libraries:"
           find app/src/main/jniLibs -name "*.so" -exec ls -la {} \;
 
       - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee /tmp/gradle-build.log || {
+            echo "Gradle build failed; last lines follow."
+            tail -n 80 /tmp/gradle-build.log | sed 's/^/::error::/'
+            exit 1
+          }
 
       - name: Verify signature and report
         run: |
@@ -74,12 +101,8 @@ jobs:
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1)
           echo "Using $APKSIGNER"
           "$APKSIGNER" verify --print-certs "$APK"
-          if command -v aapt2 >/dev/null 2>&1; then
-            aapt2 dump badging "$APK" | head -6
-          else
-            AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort | tail -1)
-            "$AAPT2" dump badging "$APK" | head -6
-          fi
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort | tail -1)
+          "$AAPT2" dump badging "$APK" | head -6
           OUT="BedrockRelay-debug-${{ github.run_number }}.apk"
           cp "$APK" "$OUT"
           ls -la "$OUT"
