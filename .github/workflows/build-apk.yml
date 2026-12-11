@@ -83,8 +83,13 @@ jobs:
             -o ../app/src/main/jniLibs \
             build --release \
             2>&1 | tee /tmp/rust-build.log || {
-              echo "Rust build failed; errors follow."
-              { head -n 40 /tmp/rust-build.log; echo "..."; tail -n 40 /tmp/rust-build.log; } | sed 's/^/::error::/'
+              echo "Rust build failed."
+              # Annotations are capped per step (~10): emit only error lines.
+              ERRS=$(grep -E "^error(\[|:)|^error$|^[[:space:]]+--> |^[[:space:]]+note: |^[[:space:]]+= |linking with" /tmp/rust-build.log | head -n 9)
+              if [ -z "$ERRS" ]; then
+                ERRS=$(tail -n 9 /tmp/rust-build.log)
+              fi
+              printf '%s\n' "$ERRS" | sed 's/^/::error::/'
               exit 1
             }
           cd ..
