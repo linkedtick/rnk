@@ -50,7 +50,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust-engine
+          workspaces: gui
 
       - name: Environment diagnostics
         run: |
@@ -61,7 +61,7 @@ jobs:
           echo "::notice::NDK_HOME=${ANDROID_NDK_HOME:-unset} path=${{ steps.ndk.outputs.ndk-path }}"
           rustup target list --installed | sed 's/^/::notice::target /'
 
-      - name: Build native relay engine (librelay_engine.so)
+      - name: Build Rust GUI (libgui.so)
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
@@ -73,8 +73,9 @@ jobs:
           fi
           echo "::notice::using NDK at ${ANDROID_NDK_HOME:-<none>}"
           # cargo-ndk resolves the manifest from the working directory,
-          # so it must run from the crate root.
-          cd rust-engine
+          # so it must run from the crate root. The gui crate links the
+          # relay engine in-process, producing one libgui.so per ABI.
+          cd gui
           cargo ndk \
             -t arm64-v8a \
             -t armeabi-v7a \

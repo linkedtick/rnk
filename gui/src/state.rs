@@ -1,0 +1,174 @@
+//! Persistent app state: accounts, relay configurations, settings, and the
+//! UI-side log feed. Everything is stored as plain JSON next to the app's
+//! internal data directory — no credentials or tokens are ever written.
+
+use relay_engine::logging::{self, LogRecord};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static SEQ: AtomicU64 = AtomicU64::new(1);
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn new_id(prefix: &str) -> String {
+    format!("{}-{}-{}", prefix, now_ms(), SEQ.fetch_add(1, Ordering::Relaxed))
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Account {
+    pub id: String,
+    /// "microsoft" or "offline" — a label only; no credentials are stored.
+    pub kind: String,
+    pub label: String,
+    pub added_at: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RelayConfig {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub local_port: u16,
+    pub created_at: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Settings {
+    pub dark_theme: bool,
+    pub poll_interval_ms: u32,
+    pub low_power: bool,
+    /// Minimum level shown in the Logs screen: debug | info | warn | error.
+    pub log_level: String,
+    pub auto_scroll: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            dark_theme: true,
+            poll_interval_ms: 1000,
+            low_power: false,
+            log_level: "debug".to_string(),
+            auto_scroll: true,
+        }
+    }
+}
+
+pub struct Store {
+    dir: PathBuf,
+    pub accounts: Vec<Account>,
+    pub configs: Vec<RelayConfig>,
+    pub settings: Settings,
+}
+
+impl Store {
+    pub fn load(dir: &Path) -> Self {
+        let mut store = Store {
+            dir: dir.to_path_buf(),
+            accounts: read_json(&dir.join("accounts.json")).unwrap_or_default(),
+            configs: read_json(&dir.join("configs.json")).unwrap_or_default(),
+            settings: read_json(&dir.join("settings.json")).unwrap_or_default(),
+        };
+        // First run: seed nothing — empty lists are shown honestly.
+        store.dir.create_dir_all().ok();
+        store
+    }
+
+    pub fn save_accounts(&self) {
+        write_json(&self.dir.join("accounts.json"), &self.accounts);
+    }
+
+    pub fn save_configs(&self) {
+        write_json(&self.dir.join("configs.json"), &self.configs);
+    }
+
+    pub fn save_settings(&self) {
+        write_json(&self.dir.join("settings.json"), &self.settings);
+    }
+
+    pub fn add_account(&mut self, kind: &str, label: &str) {
+        self.accounts.push(Account {
+            id: new_id("acc"),
+            kind: kind.to_string(),
+            label: label.to_string(),
+            added_at: now_ms(),
+        });
+        self.save_accounts();
+    }
+
+    pub fn remove_account(&mut self, id: &str) {
+        self.accounts.retain(|a| a.id != id);
+        self.save_accounts();
+    }
+
+    pub fn add_config(&mut self, name: &str, host: &str, port: u16, local_port: u16) {
+        self.configs.push(RelayConfig {
+            id: new_id("cfg"),
+            name: name.to_string(),
+            host: host.to_string(),
+            port,
+            local_port,
+            created_at: now_ms(),
+        });
+        self.save_configs();
+    }
+
+    pub fn remove_config(&mut self, id: &str) {
+        self.configs.retain(|c| c.id != id);
+        self.save_configs();
+    }
+}
+
+fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
+    let raw = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn write_json<T: Serialize>(path: &Path, value: &T) {
+    if let Ok(raw) = serde_json::to_string_pretty(value) {
+        let _ = fs::write(path, raw);
+    }
+}
+
+/// UI-side tail of the shared engine log store.
+pub struct LogFeed {
+    cursor: u64,
+    pub entries: Vec<LogRecord>,
+}
+
+impl LogFeed {
+    pub fn new() -> Self {
+        LogFeed {
+            cursor: 0,
+            entries: Vec::new(),
+        }
+    }
+
+    /// Pulls any new records from the engine's log store.
+    pub fn poll(&mut self) {
+        let fresh = logging::logs().since(self.cursor);
+        for record in fresh {
+            self.cursor = record.id;
+            self.entries.push(record);
+        }
+        const UI_CAP: usize = 2_000;
+        if self.entries.len() > UI_CAP {
+            let excess = self.entries.len() - UI_CAP;
+            self.entries.drain(0..excess);
+        }
+    }
+
+    /// Clears the view only — the engine's bounded store is untouched.
+    pub fn clear_view(&mut self) {
+        self.entries.clear();
+    }
+}
