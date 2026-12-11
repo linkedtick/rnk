@@ -86,8 +86,15 @@ jobs:
               tail -n 60 /tmp/rust-build.log | sed 's/^/::error::/'
               exit 1
             }
+          cd ..
           echo "Packaged native libraries:"
           find app/src/main/jniLibs -name "*.so" -exec ls -la {} \;
+          COUNT=$(find app/src/main/jniLibs -name "*.so" | wc -l)
+          echo "::notice::found $COUNT native library files"
+          if [ "$COUNT" -lt 3 ]; then
+            echo "::error::expected .so files for 3 ABIs, found $COUNT"
+            exit 1
+          fi
 
       - name: Build debug APK
         run: |
