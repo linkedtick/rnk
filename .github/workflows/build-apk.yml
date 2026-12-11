@@ -84,12 +84,14 @@ jobs:
             build --release \
             2>&1 | tee /tmp/rust-build.log || {
               echo "Rust build failed."
-              # Annotations are capped per step (~10): emit only error lines.
-              ERRS=$(grep -E "^error(\[|:)|^error$|^[[:space:]]+--> |^[[:space:]]+note: |^[[:space:]]+= |linking with" /tmp/rust-build.log | head -n 9)
+              # Strip color, then emit only error lines (annotations are
+              # capped per step at ~10; guard everything under `set -e`).
+              sed 's/\x1b\[[0-9;]*m//g' /tmp/rust-build.log > /tmp/rust-clean.log || true
+              ERRS=$(grep -E "^error(\[|:)|^error$|^[[:space:]]+--> |^[[:space:]]+note: |linking with" /tmp/rust-clean.log | head -n 9 || true)
               if [ -z "$ERRS" ]; then
-                ERRS=$(tail -n 9 /tmp/rust-build.log)
+                ERRS=$(tail -n 9 /tmp/rust-clean.log || true)
               fi
-              printf '%s\n' "$ERRS" | sed 's/^/::error::/'
+              printf '%s\n' "$ERRS" | sed 's/^/::error::/' || true
               exit 1
             }
           cd ..
