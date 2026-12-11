@@ -144,13 +144,18 @@ pub fn run_desktop() -> Result<(), eframe::Error> {
 #[no_mangle]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     android_logger::init_once(
-        android_logger::Config::default().with_max_level(log::LevelFilter::Info),
+        android_logger::Config::default().with_min_level(log::Level::Info),
     );
     if let Some(dir) = app.internal_data_path() {
         let _ = DATA_DIR.set(dir);
     }
+    // eframe 0.29 has no `android_app` field: the app reaches winit through
+    // the event-loop builder hook (the AndroidApp is not global state).
     let options = eframe::NativeOptions {
-        android_app: Some(app),
+        event_loop_builder: Some(Box::new(move |builder| {
+            use winit::platform::android::EventLoopBuilderExtAndroid;
+            builder.with_android_app(app);
+        })),
         ..Default::default()
     };
     if let Err(err) = eframe::run_native(

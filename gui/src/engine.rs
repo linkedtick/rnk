@@ -7,7 +7,7 @@
 
 use relay_engine::engine::{PingOutcome, RelayEngine, Snapshot};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, MutexReceiverExt, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;

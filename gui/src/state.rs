@@ -79,7 +79,7 @@ impl Store {
             settings: read_json(&dir.join("settings.json")).unwrap_or_default(),
         };
         // First run: seed nothing — empty lists are shown honestly.
-        store.dir.create_dir_all().ok();
+        std::fs::create_dir_all(&store.dir).ok();
         store
     }
 
