@@ -333,8 +333,8 @@ pub fn grass_block_icon(painter: &egui::Painter, rect: egui::Rect) {
             egui::pos2(cx - hw, mid_y + face),
         ],
         closed: true,
-        fill: egui::Color32::from_rgb(0x6D4C33),
-        stroke: egui::Stroke::NONE,
+        fill: rgb(0x6D4C33),
+        stroke: egui::Stroke::NONE.into(),
     });
     // Right face (lighter dirt).
     painter.add(egui::epaint::PathShape {
@@ -345,8 +345,8 @@ pub fn grass_block_icon(painter: &egui::Painter, rect: egui::Rect) {
             egui::pos2(cx + hw, mid_y + face),
         ],
         closed: true,
-        fill: egui::Color32::from_rgb(0x8D6547),
-        stroke: egui::Stroke::NONE,
+        fill: rgb(0x8D6547),
+        stroke: egui::Stroke::NONE.into(),
     });
     // Top face (grass).
     painter.add(egui::epaint::PathShape {
@@ -357,8 +357,8 @@ pub fn grass_block_icon(painter: &egui::Painter, rect: egui::Rect) {
             egui::pos2(cx - hw, mid_y),
         ],
         closed: true,
-        fill: egui::Color32::from_rgb(0x77B255),
-        stroke: egui::Stroke::NONE,
+        fill: rgb(0x77B255),
+        stroke: egui::Stroke::NONE.into(),
     });
 }
 

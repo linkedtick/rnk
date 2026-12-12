@@ -174,7 +174,7 @@ impl DashState {
                         points: pts.clone(),
                         closed: true,
                         fill: s.error,
-                        stroke: egui::Stroke::NONE,
+                        stroke: egui::Stroke::NONE.into(),
                     });
                     painter.text(
                         egui::pos2(c.x, c.y + 4.0),
@@ -307,8 +307,7 @@ impl DashState {
                 ui.label(
                     egui::RichText::new(self.error.clone())
                         .size(13.5)
-                        .color(s.error)
-                        .wrap(),
+                        .color(s.error),
                 );
             });
         }

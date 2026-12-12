@@ -10,9 +10,14 @@ pub const MINECRAFT_PACKAGE: &str = "com.mojang.minecraftpe";
 /// Android. Detection is dynamic — never cached across process restarts
 /// and re-checked whenever the Dashboard is shown.
 pub fn minecraft_version() -> Option<String> {
-    let (vm_ptr, ctx_ptr) = ndk_context::android_context();
+    if !cfg!(target_os = "android") {
+        return None; // desktop run — no Android context exists
+    }
+    let ctx = ndk_context::android_context();
+    let vm_ptr = ctx.vm();
+    let ctx_ptr = ctx.context();
     if vm_ptr.is_null() || ctx_ptr.is_null() {
-        return None; // desktop run / not attached to an Activity yet
+        return None;
     }
     let vm = unsafe { jni::JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }.ok()?;
     let mut env = vm.attach_current_thread().ok()?;
