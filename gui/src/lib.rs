@@ -88,7 +88,10 @@ impl RelayApp {
             about_open: false,
             overflow_open: false,
             mc_version,
-            mc_check_pending: false,
+            // Check on the FIRST Dashboard visit (the app opens there) —
+            // starting false meant detection never ran unless the user
+            // happened to switch tabs and come back.
+            mc_check_pending: true,
             minecraft_texture: None,
         }
     }

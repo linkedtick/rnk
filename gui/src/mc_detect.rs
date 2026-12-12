@@ -17,12 +17,13 @@ pub fn minecraft_version() -> Option<String> {
     let vm_ptr = ctx.vm();
     let ctx_ptr = ctx.context();
     if vm_ptr.is_null() || ctx_ptr.is_null() {
+        relay_engine::log_warn!("mc_detect", "ndk-context has null vm/context pointers");
         return None;
     }
     let vm = unsafe { jni::JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }.ok()?;
     let mut env = vm.attach_current_thread().ok()?;
 
-    // The registered context is the Activity (a Context).
+    // The registered context is an Activity/Application (a Context).
     let activity = unsafe { jni::objects::JObject::from_raw(ctx_ptr as *mut jni::sys::_jobject) };
 
     let pkg = env.new_string(MINECRAFT_PACKAGE).ok()?;
@@ -34,23 +35,50 @@ pub fn minecraft_version() -> Option<String> {
         "()Landroid/content/pm/PackageManager;",
         &[],
     ) {
-        Ok(v) => v.l().ok()?,
-        Err(_) => {
-            env.exception_clear().ok();
+        Ok(v) => match v.l() {
+            Ok(o) if !o.is_null() => o,
+            _ => {
+                relay_engine::log_warn!(
+                    "mc_detect",
+                    "{}",
+                    describe(&mut env, "getPackageManager returned null")
+                );
+                return None;
+            }
+        },
+        Err(e) => {
+            relay_engine::log_warn!("mc_detect", "{} (jni: {e})", describe(&mut env, "getPackageManager"));
             return None;
         }
     };
 
     // Throws NameNotFoundException when Minecraft is not installed.
+    // The (String, int) overload takes the package name AND the flags int —
+    // jni-rs checks the argument count against the signature, so omitting
+    // the flags argument made this call fail with InvalidArgList every time
+    // (which read as "Minecraft is not installed").
     let info = match env.call_method(
         &pm,
         "getPackageInfo",
         "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;",
-        &[jni::objects::JValue::Object(&pkg_obj)],
+        &[
+            jni::objects::JValue::Object(&pkg_obj),
+            jni::objects::JValue::Int(0),
+        ],
     ) {
-        Ok(v) => v.l().ok()?,
-        Err(_) => {
-            env.exception_clear().ok();
+        Ok(v) => match v.l() {
+            Ok(o) if !o.is_null() => o,
+            _ => {
+                relay_engine::log_warn!(
+                    "mc_detect",
+                    "{}",
+                    describe(&mut env, "getPackageInfo returned null")
+                );
+                return None;
+            }
+        },
+        Err(e) => {
+            relay_engine::log_warn!("mc_detect", "{} (jni: {e})", describe(&mut env, "getPackageInfo"));
             return None;
         }
     };
@@ -58,18 +86,30 @@ pub fn minecraft_version() -> Option<String> {
     let version = match env.get_field(&info, "versionName", "Ljava/lang/String;") {
         Ok(v) => v.l().ok()?,
         Err(_) => {
-            env.exception_clear().ok();
+            relay_engine::log_warn!(
+                "mc_detect",
+                "{}",
+                describe(&mut env, "PackageInfo.versionName")
+            );
             return None;
         }
     };
     if version.is_null() {
+        relay_engine::log_warn!("mc_detect", "PackageInfo.versionName is null");
         return None;
     }
     let jstr = jni::objects::JString::from(version);
     let name = env.get_string(&jstr).ok()?.to_str().ok()?.to_string();
     if name.is_empty() {
+        relay_engine::log_warn!("mc_detect", "PackageInfo.versionName is empty");
         None
     } else {
+        relay_engine::log_info!(
+            "mc_detect",
+            "Minecraft {} detected ({})",
+            name,
+            MINECRAFT_PACKAGE
+        );
         Some(name)
     }
 }
