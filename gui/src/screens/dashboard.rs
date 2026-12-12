@@ -34,7 +34,17 @@ impl DashState {
     pub fn on_op_done(&mut self, op: OpDone) {
         self.busy = false;
         match op {
-            OpDone::Start(Ok(())) => self.error.clear(),
+            OpDone::Start(Ok(())) => {
+                self.error.clear();
+                // The relay and its LAN entry are live — bring Minecraft up
+                // so the game is ready on the Friends → LAN Games list.
+                match crate::mc_detect::launch_minecraft() {
+                    Ok(()) => relay_engine::log_info!("gui", "Minecraft launched"),
+                    Err(e) => {
+                        relay_engine::log_warn!("gui", "could not launch Minecraft: {e}")
+                    }
+                }
+            }
             OpDone::Start(Err(e)) => self.error = e,
             OpDone::Stop(Ok(())) => self.error.clear(),
             OpDone::Stop(Err(e)) => self.error = e,
@@ -311,9 +321,12 @@ impl DashState {
                 format!("{}:{}", status.server, status.server_port)
             };
             ui.label(
-                egui::RichText::new(format!("Relay running — forwarding to {target}"))
-                    .size(13.0)
-                    .color(s.primary),
+                egui::RichText::new(format!(
+                    "Relay running → {target}\nIn Minecraft: Friends → LAN Games → {}",
+                    relay_engine::protocol::RELAY_MOTD_NAME
+                ))
+                .size(13.0)
+                .color(s.primary),
             );
         }
     }

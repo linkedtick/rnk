@@ -51,7 +51,10 @@ impl NetUi {
         let (tx, rx) = mpsc::channel();
         self.scan_rx = Some(rx);
         self.rt.spawn(async move {
-            let found = mc_net::scan_lan(Duration::from_millis(2500)).await;
+            let mut found = mc_net::scan_lan(Duration::from_millis(2500)).await;
+            // Never list our own relay advertisement — joining it would
+            // point the relay at itself.
+            found.retain(|s| s.info.name != relay_engine::protocol::RELAY_MOTD_NAME);
             let _ = tx.send(found);
         });
     }
@@ -84,7 +87,7 @@ impl NetUi {
                             ping.rtt_ms, i.name, i.players, i.max_players
                         ),
                         Some(i) => format!("{} ms — {} players online", ping.rtt_ms, i.players),
-                        None => format!("{} ms — pong (mtu {})", ping.rtt_ms, ping.pong.mtu),
+                        None => format!("{} ms — pong", ping.rtt_ms),
                     };
                     PingResult { ok: true, text }
                 }

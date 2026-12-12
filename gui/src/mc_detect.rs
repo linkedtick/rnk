@@ -74,6 +74,188 @@ pub fn minecraft_version() -> Option<String> {
     }
 }
 
+// ------------------------------------------------------------- launching
+
+/// Runs `f` with a JNI env + the native Activity context (Android only).
+fn with_activity<R>(
+    f: impl FnOnce(&mut jni::JNIEnv, &jni::objects::JObject) -> Result<R, String>,
+) -> Result<R, String> {
+    if !cfg!(target_os = "android") {
+        return Err("not running on Android".into());
+    }
+    let ctx = ndk_context::android_context();
+    let vm_ptr = ctx.vm();
+    let ctx_ptr = ctx.context();
+    if vm_ptr.is_null() || ctx_ptr.is_null() {
+        return Err("no Android context".into());
+    }
+    let vm = unsafe { jni::JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }
+        .map_err(|e| format!("JavaVM: {e}"))?;
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|e| format!("attach: {e}"))?;
+    let activity = unsafe { jni::objects::JObject::from_raw(ctx_ptr as *mut jni::sys::_jobject) };
+    f(&mut env, &activity)
+}
+
+/// Best-effort message from a pending Java exception (cleared), so failures
+/// like "Activity not found" reach the Logs screen instead of vanishing.
+fn describe(env: &mut jni::JNIEnv, step: &str) -> String {
+    let exc = if matches!(env.exception_check(), Ok(true)) {
+        let e = env.exception_occurrence().ok();
+        env.exception_clear().ok();
+        e
+    } else {
+        None
+    };
+    let text = exc
+        .and_then(|exc| {
+            env.call_method(&exc, "toString", "()Ljava/lang/String;", &[])
+                .ok()
+                .and_then(|v| v.l().ok())
+        })
+        .and_then(|obj| {
+            let js = jni::objects::JString::from(obj);
+            env.get_string(&js)
+                .ok()
+                .and_then(|s| s.to_str().ok().map(|t| t.to_string()))
+        });
+    match text {
+        Some(t) => format!("{step}: {t}"),
+        None => format!("{step} failed"),
+    }
+}
+
+/// Starts Minecraft (Bedrock) with a plain launcher intent — the same
+/// action as tapping its icon — so Connect can bring the game up ready to
+/// join the relay's LAN entry.
+pub fn launch_minecraft() -> Result<(), String> {
+    with_activity(|env, activity| {
+        let intent_cls = env
+            .find_class("android/content/Intent")
+            .map_err(|_| describe(env, "find android.content.Intent"))?;
+        let intent = env
+            .new_object(&intent_cls, "()V", &[])
+            .map_err(|_| describe(env, "new Intent"))?;
+
+        let pkg = env
+            .new_string(MINECRAFT_PACKAGE)
+            .map_err(|e| format!("string: {e}"))?;
+        let pkg_obj: jni::objects::JObject = pkg.into();
+        env.call_method(
+            &intent,
+            "setPackage",
+            "(Ljava/lang/String;)Landroid/content/Intent;",
+            &[jni::objects::JValue::Object(&pkg_obj)],
+        )
+        .map_err(|_| describe(env, "Intent.setPackage"))?;
+
+        let action = env
+            .new_string("android.intent.action.MAIN")
+            .map_err(|e| format!("string: {e}"))?;
+        let action_obj: jni::objects::JObject = action.into();
+        env.call_method(
+            &intent,
+            "setAction",
+            "(Ljava/lang/String;)Landroid/content/Intent;",
+            &[jni::objects::JValue::Object(&action_obj)],
+        )
+        .map_err(|_| describe(env, "Intent.setAction"))?;
+
+        // FLAG_ACTIVITY_NEW_TASK — required when starting from a non-
+        // activity context (we always have the Activity, but the launcher
+        // semantics match the home-screen tap with it).
+        env.call_method(
+            &intent,
+            "addFlags",
+            "(I)Landroid/content/Intent;",
+            &[jni::objects::JValue::Int(0x1000_0000)],
+        )
+        .map_err(|_| describe(env, "Intent.addFlags"))?;
+
+        env.call_method(
+            activity,
+            "startActivity",
+            "(Landroid/content/Intent;)V",
+            &[jni::objects::JValue::Object(&intent)],
+        )
+        .map_err(|_| describe(env, "startActivity"))?;
+        Ok(())
+    })
+}
+
+// ------------------------------------------------------- multicast lock
+
+thread_local! {
+    /// Held while the relay advertises on the LAN group (same thread as
+    /// the engine op worker acquires/releases it on).
+    static MULTICAST_LOCK: std::cell::RefCell<Option<jni::objects::GlobalRef>> =
+        std::cell::RefCell::new(None);
+}
+
+/// Acquires the Android Wi-Fi multicast lock — without it the driver drops
+/// the multicast LAN pings Minecraft sends, and the relay's advertisement
+/// (plus our own LAN scan) never sees them. Non-fatal when it fails.
+pub fn acquire_multicast_lock() -> Result<(), String> {
+    if MULTICAST_LOCK.with(|l| l.borrow().is_some()) {
+        return Ok(());
+    }
+    with_activity(|env, activity| {
+        let svc = env
+            .new_string("wifi")
+            .map_err(|e| format!("string: {e}"))?;
+        let svc_obj: jni::objects::JObject = svc.into();
+        let wifi = env
+            .call_method(
+                activity,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[jni::objects::JValue::Object(&svc_obj)],
+            )
+            .map_err(|_| describe(env, "getSystemService(wifi)"))?
+            .l()
+            .map_err(|_| "Wi-Fi service unavailable".to_string())?;
+        if wifi.is_null() {
+            return Err("Wi-Fi service unavailable".into());
+        }
+        let tag = env
+            .new_string("rnk-lan")
+            .map_err(|e| format!("string: {e}"))?;
+        let tag_obj: jni::objects::JObject = tag.into();
+        let lock = env
+            .call_method(
+                &wifi,
+                "createMulticastLock",
+                "(Ljava/lang/String;)Landroid/net/wifi/MulticastLock;",
+                &[jni::objects::JValue::Object(&tag_obj)],
+            )
+            .map_err(|_| describe(env, "createMulticastLock"))?
+            .l()
+            .map_err(|_| "createMulticastLock returned null".to_string())?;
+        env.call_method(&lock, "setReferenceCounted", "(Z)V", &[jni::objects::JValue::Bool(0)])
+            .map_err(|_| describe(env, "MulticastLock.setReferenceCounted"))?;
+        env.call_method(&lock, "acquire", "()V", &[])
+            .map_err(|_| describe(env, "MulticastLock.acquire"))?;
+        let global = env
+            .new_global_ref(&lock)
+            .map_err(|e| format!("global ref: {e}"))?;
+        MULTICAST_LOCK.with(|l| *l.borrow_mut() = Some(global));
+        Ok(())
+    })
+}
+
+/// Releases the multicast lock (no-op when not held).
+pub fn release_multicast_lock() {
+    let Some(lock) = MULTICAST_LOCK.with(|l| l.borrow_mut().take()) else {
+        return;
+    };
+    let _ = with_activity(move |env, _activity| {
+        env.call_method(&lock, "release", "()V", &[])
+            .map_err(|_| describe(env, "MulticastLock.release"))?;
+        Ok(()) // `lock` (global ref) drops right after the Java release.
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,5 +270,14 @@ mod tests {
     #[test]
     fn package_name_is_the_real_one() {
         assert_eq!(MINECRAFT_PACKAGE, "com.mojang.minecraftpe");
+    }
+
+    #[test]
+    fn desktop_launch_and_lock_report_honestly() {
+        // No Android runtime on the host: both must fail cleanly instead of
+        // pretending (the engine worker logs the failure and continues).
+        assert!(launch_minecraft().is_err());
+        assert!(acquire_multicast_lock().is_err());
+        release_multicast_lock(); // no-op, must not panic
     }
 }

@@ -74,7 +74,7 @@ struct Counters {
     packets_out: AtomicU64,
     bytes_out: AtomicU64,
     /// Last client packed as `ip << 16 | port` (0 = none). The local
-    /// listener binds 127.0.0.1, so only IPv4 peers can appear here.
+    /// listener is IPv4-only, so only IPv4 peers can appear here.
     last_v4: AtomicU64,
 }
 
@@ -164,8 +164,11 @@ impl RelayEngine {
         }
     }
 
-    /// Starts the relay: binds 127.0.0.1:local_port and forwards every
+    /// Starts the relay: binds 0.0.0.0:local_port (reachable from the
+    /// same-device Minecraft client via the LAN address) and forwards every
     /// datagram to `host:port`, returning replies to the sending client.
+    /// While running it also answers RakNet LAN pings so Minecraft's
+    /// Friends → LAN Games list shows this relay.
     pub fn start(&self, host: &str, port: u16, local_port: u16) -> Result<(), String> {
         // Resolve the upstream address first — a DNS failure must not bind.
         let upstream_addr = {
@@ -177,8 +180,8 @@ impl RelayEngine {
                 .ok_or_else(|| format!("no addresses found for {}", host))?
         };
 
-        let local = UdpSocket::bind(("127.0.0.1", local_port))
-            .map_err(|e| format!("cannot bind 127.0.0.1:{}: {}", local_port, e))?;
+        let local = UdpSocket::bind(("0.0.0.0", local_port))
+            .map_err(|e| format!("cannot bind :{}: {}", local_port, e))?;
         local
             .set_read_timeout(Some(READ_TIMEOUT))
             .map_err(|e| format!("socket config failed: {}", e))?;
@@ -229,6 +232,14 @@ impl RelayEngine {
                 while !stop_a.load(Ordering::Relaxed) {
                     match local_a.recv_from(&mut buf) {
                         Ok((n, from)) => {
+                            // RakNet LAN ping → advertise ourselves (the
+                            // local listener doubles as the LAN responder
+                            // when it owns port19132).
+                            if let Some(echo) = protocol::parse_lan_ping(&buf[..n]) {
+                                let pong = protocol::build_lan_pong(echo, local_port);
+                                let _ = local_a.send_to(&pong, from);
+                                continue;
+                            }
                             if upstream_a.send_to(&buf[..n], upstream_addr).is_err() {
                                 if let Ok(mut guard) = core_a.lock() {
                                     guard.state = EngineState::Error;
@@ -337,6 +348,79 @@ impl RelayEngine {
             })
             .map_err(|e| format!("cannot spawn relay thread: {}", e))?;
 
+        // Thread C: LAN advertisement on the Bedrock LAN port when the
+        // forwarder itself is not bound there — answers multicast and
+        // broadcast unconnected pings with a pong pointing at local_port.
+        let mut lan_advertiser: Option<JoinHandle<()>> = None;
+        if local_port != protocol::DEFAULT_PORT {
+            let stop_c = Arc::clone(&self.stop);
+            let game_port = local_port;
+            lan_advertiser = thread::Builder::new()
+                .name("relay-lan".into())
+                .spawn(move || {
+                    let sock = match UdpSocket::bind(("0.0.0.0", protocol::DEFAULT_PORT)) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            logs().push(
+                                "warn",
+                                "relay",
+                                format!(
+                                    "LAN advertisement unavailable (cannot bind :{}: {e})",
+                                    protocol::DEFAULT_PORT
+                                ),
+                            );
+                            return;
+                        }
+                    };
+                    let _ = sock.set_read_timeout(Some(READ_TIMEOUT));
+                    if let Err(e) = sock.join_multicast_v4(
+                        Ipv4Addr::from(protocol::LAN_MULTICAST_GROUP),
+                        Ipv4Addr::UNSPECIFIED,
+                    ) {
+                        logs().push(
+                            "warn",
+                            "relay",
+                            format!("LAN multicast join failed ({e}); broadcast pings still answered"),
+                        );
+                    }
+                    logs().push(
+                        "info",
+                        "relay",
+                        format!(
+                            "LAN advertisement on :{} → local :{game_port} ({})",
+                            protocol::DEFAULT_PORT,
+                            protocol::RELAY_MOTD_NAME
+                        ),
+                    );
+                    let mut buf = [0u8; 2048];
+                    while !stop_c.load(Ordering::Relaxed) {
+                        match sock.recv_from(&mut buf) {
+                            Ok((n, from)) => {
+                                if let Some(echo) = protocol::parse_lan_ping(&buf[..n]) {
+                                    let pong = protocol::build_lan_pong(echo, game_port);
+                                    let _ = sock.send_to(&pong, from);
+                                }
+                            }
+                            Err(ref e)
+                                if e.kind() == ErrorKind::WouldBlock
+                                    || e.kind() == ErrorKind::TimedOut => {}
+                            Err(ref e) if e.kind() == ErrorKind::Interrupted => {}
+                            Err(e) => {
+                                if !stop_c.load(Ordering::Relaxed) {
+                                    logs().push(
+                                        "warn",
+                                        "relay",
+                                        format!("LAN advertisement socket error: {e}"),
+                                    );
+                                }
+                                break;
+                            }
+                        }
+                    }
+                })
+                .ok();
+        }
+
         {
             let mut threads = self
                 .threads
@@ -345,6 +429,9 @@ impl RelayEngine {
             threads.clear();
             threads.push(client_to_upstream);
             threads.push(upstream_to_client);
+            if let Some(t) = lan_advertiser {
+                threads.push(t);
+            }
         }
 
         {
@@ -360,7 +447,7 @@ impl RelayEngine {
             "info",
             "relay",
             format!(
-                "relay running: 127.0.0.1:{} -> {}:{} (Minecraft {} / protocol {})",
+                "relay running: :{} -> {}:{} (Minecraft {} / protocol {})",
                 local_port,
                 host,
                 port,

@@ -47,9 +47,23 @@ impl EngineHandle {
                 while let Ok(op) = ops_rx.recv() {
                     let done = match op {
                         Op::Start { host, port, local_port } => {
-                            OpDone::Start(engine().start(&host, port, local_port))
+                            // Android drops multicast traffic without the
+                            // Wi-Fi multicast lock — hold it for the LAN
+                            // advertisement (non-fatal if unavailable).
+                            if let Err(e) = crate::mc_detect::acquire_multicast_lock() {
+                                relay_engine::log_warn!("gui", "multicast lock: {e}");
+                            }
+                            let result = engine().start(&host, port, local_port);
+                            if result.is_err() {
+                                crate::mc_detect::release_multicast_lock();
+                            }
+                            OpDone::Start(result)
                         }
-                        Op::Stop => OpDone::Stop(engine().stop()),
+                        Op::Stop => {
+                            let result = engine().stop();
+                            crate::mc_detect::release_multicast_lock();
+                            OpDone::Stop(result)
+                        }
                         Op::Ping { host, port } => OpDone::Ping(relay_engine::engine::ping(
                             &host,
                             port,

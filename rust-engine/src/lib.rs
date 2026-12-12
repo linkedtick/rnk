@@ -68,7 +68,8 @@ pub extern "system" fn Java_com_bedrockrelay_client_engine_NativeEngineBridge_na
 }
 
 /// Starts the relay. `host`/`port` are the upstream server, `local_port` is
-/// where Minecraft should connect (127.0.0.1:local_port).
+/// where Minecraft should connect (0.0.0.0:local_port — reached via the
+/// device's LAN address from the game).
 #[no_mangle]
 pub extern "system" fn Java_com_bedrockrelay_client_engine_NativeEngineBridge_nativeStart(
     mut env: JNIEnv,

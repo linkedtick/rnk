@@ -44,29 +44,44 @@ pub fn build_unconnected_ping(time_ms: i64, client_guid: u64) -> Vec<u8> {
 pub struct Pong {
     pub time_ms: i64,
     pub server_guid: u64,
-    pub server_addr: SocketAddr,
-    pub mtu: u16,
-    pub security: bool,
+    /// The `MCPE;…` server-id string carried by the pong.
+    pub motd: String,
 }
 
-/// `0x1c | time(i64be) | MAGIC | guid(i64be) | addr | mtu(u16be) | security(u8) | motd`
+/// `0x1c | time(i64be) | server_guid(i64be) | MAGIC | len(u16be) | motd`
+///
+/// The real Bedrock/RakNet pong — verified against pmmp/RakLib,
+/// CloudburstMC/Network, go-raknet and the Bedrock protocol docs — carries
+/// the guid *before* the magic and a big-endian length-prefixed string;
+/// there is no address/MTU/security block (that layout belongs to the
+/// open-connection replies).
 pub fn parse_unconnected_pong(buf: &[u8]) -> Result<Pong, String> {
-    if buf.len() < 43 || buf[0] != UNCONNECTED_PONG {
+    if buf.len() < 35 || buf[0] != UNCONNECTED_PONG {
         return Err("not an unconnected pong".into());
     }
-    if buf[9..25] != MAGIC {
+    if buf[17..33] != MAGIC {
         return Err("bad pong magic".into());
     }
     let time_ms = i64::from_be_bytes(buf[1..9].try_into().unwrap());
-    let server_guid = u64::from_be_bytes(buf[25..33].try_into().unwrap());
-    let (server_addr, rel) = parse_addr(&buf[33..])?;
-    let off = 33 + rel;
-    if buf.len() < off + 3 {
-        return Err("pong truncated (mtu)".into());
+    let server_guid = u64::from_be_bytes(buf[9..17].try_into().unwrap());
+    let len = u16::from_be_bytes(buf[33..35].try_into().unwrap()) as usize;
+    if buf.len() < 35 + len {
+        return Err("pong truncated (motd)".into());
     }
-    let mtu = u16::from_be_bytes(buf[off..off + 2].try_into().unwrap());
-    let security = buf[off + 2] != 0;
-    Ok(Pong { time_ms, server_guid, server_addr, mtu, security })
+    let motd = String::from_utf8_lossy(&buf[35..35 + len]).into_owned();
+    Ok(Pong { time_ms, server_guid, motd })
+}
+
+/// Builds a wire-correct unconnected pong (the format above).
+pub fn build_unconnected_pong(time_ms: i64, server_guid: u64, motd: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(35 + motd.len());
+    out.push(UNCONNECTED_PONG);
+    out.extend_from_slice(&time_ms.to_be_bytes());
+    out.extend_from_slice(&server_guid.to_be_bytes());
+    out.extend_from_slice(&MAGIC);
+    out.extend_from_slice(&(motd.len() as u16).to_be_bytes());
+    out.extend_from_slice(motd.as_bytes());
+    out
 }
 
 /// RakNet address: `4 | ip(octets) | port(u16be)` for IPv4,
@@ -142,17 +157,10 @@ pub fn parse_mcpe_string(s: &str) -> McpeInfo {
     }
 }
 
-/// Extracts the MOTD payload from a pong (after time/guid/addr/mtu/sec).
+/// Extracts the MOTD payload from a pong.
 pub fn pong_info(pong_payload: &[u8]) -> Option<McpeInfo> {
-    // Address starts at offset33 (1 +8 +16 +8).
-    let addr_len = match pong_payload.get(33) {
-        Some(4) => 7,
-        Some(6) => 19,
-        _ => return None,
-    };
-    let start = 33 + addr_len + 2 + 1;
-    let text = String::from_utf8_lossy(pong_payload.get(start..)?);
-    Some(parse_mcpe_string(&text))
+    let pong = parse_unconnected_pong(pong_payload).ok()?;
+    Some(parse_mcpe_string(&pong.motd))
 }
 
 /// `0x05 | MAGIC | protocol(u8) | padding to MTU`
@@ -405,26 +413,14 @@ mod tests {
         assert_eq!(ping[0], UNCONNECTED_PING);
         assert_eq!(ping.len(), 33);
 
-        // Build a pong the way a server would (v4 address form).
-        let mut pong = Vec::new();
-        pong.push(UNCONNECTED_PONG);
-        pong.extend_from_slice(&(1_700_000_000_123i64).to_be_bytes());
-        pong.extend_from_slice(&MAGIC);
-        pong.extend_from_slice(&0x1122334455667788u64.to_be_bytes());
-        pong.extend_from_slice(&encode_addr(SocketAddr::from(SocketAddrV4::new(
-            Ipv4Addr::new(192, 168, 1, 50),
-            19132,
-        ))));
-        pong.extend_from_slice(&1492u16.to_be_bytes());
-        pong.push(0);
-        pong.extend_from_slice(b"MCPE;Survival World;776;1.26.66;12;20;1234;Lobby;Survival;1;19132;");
+        // Build a pong exactly the way real servers put it on the wire.
+        let motd = "MCPE;Survival World;2225;1.26.66;12;20;1234;Lobby;Survival;1;19132;";
+        let pong = build_unconnected_pong(1_700_000_000_123, 0x1122334455667788, motd);
 
         let parsed = parse_unconnected_pong(&pong).unwrap();
         assert_eq!(parsed.time_ms, 1_700_000_000_123);
         assert_eq!(parsed.server_guid, 0x1122334455667788);
-        assert_eq!(parsed.server_addr.port(), 19132);
-        assert_eq!(parsed.mtu, 1492);
-        assert!(!parsed.security);
+        assert_eq!(parsed.motd, motd);
 
         let info = pong_info(&pong).unwrap();
         assert_eq!(info.name, "Survival World");
@@ -432,6 +428,12 @@ mod tests {
         assert_eq!(info.max_players, 20);
         assert_eq!(info.version, "1.26.66");
         assert_eq!(info.port_v4, Some(19132));
+
+        // A pong with a truncated length prefix must be rejected, not
+        // mis-parsed.
+        let mut broken = pong.clone();
+        broken[33..35].copy_from_slice(&u16::MAX.to_be_bytes());
+        assert!(parse_unconnected_pong(&broken).is_err());
     }
 
     #[test]

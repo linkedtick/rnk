@@ -18,6 +18,52 @@ pub const RAKNET_MAGIC: [u8; 16] = [
     0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfe, 0xfd, 0xfd, 0xfd, 0xfd, 0x12, 0x34, 0x56, 0x78,
 ];
 
+/// MOTD name the relay advertises as a LAN game while it runs.
+pub const RELAY_MOTD_NAME: &str = "BedrockRelay";
+
+/// Fixed server GUID the relay advertises with (stable across restarts so
+/// clients can deduplicate).
+pub const RELAY_SERVER_GUID: u64 = 0x524E4B00_0000_0001;
+
+/// Lan multicast group Bedrock clients ping for LAN worlds.
+pub const LAN_MULTICAST_GROUP: [u8; 4] = [224, 0, 2, 60];
+
+/// Detects an unconnected ping (0x01/0x02 with RakNet magic) and returns
+/// the echoed time, or `None` for anything else.
+pub fn parse_lan_ping(payload: &[u8]) -> Option<i64> {
+    if payload.len() < 33 {
+        return None;
+    }
+    if payload[0] != RAKNET_UNCONNECTED_PING && payload[0] != 0x02 {
+        return None;
+    }
+    if payload[9..25] != RAKNET_MAGIC {
+        return None;
+    }
+    Some(i64::from_be_bytes(payload[1..9].try_into().ok()?))
+}
+
+/// Builds the unconnected pong that makes Minecraft list this relay under
+/// Friends → LAN Games: `0x1c | time | guid | MAGIC | len | MCPE;…`.
+///
+/// The wire layout (guid before magic, big-endian length-prefixed string)
+/// is the real RakNet/Bedrock format, verified against pmmp/RakLib,
+/// CloudburstMC/Network and go-raknet.
+pub fn build_lan_pong(echo_time: i64, game_port: u16) -> Vec<u8> {
+    let motd = format!(
+        "MCPE;{RELAY_MOTD_NAME};{PROTOCOL_VERSION};{MINECRAFT_VERSION};0;10;{};Relay;Survival;1;{game_port};",
+        RELAY_SERVER_GUID
+    );
+    let mut out = Vec::with_capacity(35 + motd.len());
+    out.push(RAKNET_UNCONNECTED_PONG);
+    out.extend_from_slice(&echo_time.to_be_bytes());
+    out.extend_from_slice(&RELAY_SERVER_GUID.to_be_bytes());
+    out.extend_from_slice(&RAKNET_MAGIC);
+    out.extend_from_slice(&(motd.len() as u16).to_be_bytes());
+    out.extend_from_slice(motd.as_bytes());
+    out
+}
+
 /// Parses the Bedrock status string carried by a RakNet pong:
 /// `MCPE;motd;protocol;version;online;max;guid;sub-motd;...`
 pub fn parse_pong_status(payload: &[u8]) -> Option<(String, String)> {

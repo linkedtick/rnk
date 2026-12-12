@@ -204,7 +204,7 @@ pub async fn connect_probe(addr: SocketAddr, timeout: Duration) -> Result<ConnRe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::raknet::{encode_addr, MAGIC, UNCONNECTED_PONG};
+    use crate::raknet::UNCONNECTED_PONG;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
     /// Spawns a local UDP "server" that answers pings with a real pong —
@@ -217,16 +217,11 @@ mod tests {
             loop {
                 let Ok((n, from)) = sock.recv_from(&mut buf).await else { break };
                 if n >= 33 && buf[0] == crate::raknet::UNCONNECTED_PING {
-                    let mut pong = Vec::new();
-                    pong.push(UNCONNECTED_PONG);
-                    pong.extend_from_slice(&buf[1..9]); // echo time
-                    pong.extend_from_slice(&MAGIC);
-                    pong.extend_from_slice(&0xABu64.to_be_bytes());
-                    pong.extend_from_slice(&encode_addr(from));
-                    pong.extend_from_slice(&1400u16.to_be_bytes());
-                    pong.push(0);
-                    pong.extend_from_slice(
-                        b"MCPE;LAN Test;776;1.26.66;3;10;999;sub;Survival;1;19132;",
+                    let echo = i64::from_be_bytes(buf[1..9].try_into().unwrap());
+                    let pong = crate::raknet::build_unconnected_pong(
+                        echo,
+                        0xAB,
+                        "MCPE;LAN Test;2225;1.26.66;3;10;999;sub;Survival;1;19132;",
                     );
                     let _ = sock.send_to(&pong, from).await;
                 }
