@@ -70,7 +70,7 @@ jobs:
           set -o pipefail
           # The live Microsoft device-code probe runs in its own tolerant
           # step below; skip it here so a blocked endpoint cannot fail CI.
-          (cd mc_auth && cargo test -- --skip device_code_live_probe) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/mc-auth-tests.log || {
+          (cd mc_auth && cargo test -- --skip device_code_live_probe --skip xbox_rps_error_probe) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/mc-auth-tests.log || {
             BLOCK=$(grep -B1 -A7 -E "^error(\[|:)|^error$|test result: FAILED|panicked at" /tmp/mc-auth-tests.log | head -n 70 || true)
             if [ -z "$BLOCK" ]; then BLOCK=$(tail -n 40 /tmp/mc-auth-tests.log || true); fi
             JOINT=$(printf '%s\n' "$BLOCK" | tr '\n' '|' | cut -c1-3000)
@@ -98,7 +98,7 @@ jobs:
 
       - name: Microsoft device-code live probe (notice)
         run: |
-          (cd mc_auth && cargo test device_code_live_probe -- --nocapture) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/probe.log || true
+          (cd mc_auth && cargo test probe -- --nocapture) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/probe.log || true
           if grep '^PROBE' /tmp/probe.log; then
             grep '^PROBE' /tmp/probe.log | sed 's/^PROBE/::notice::PROBE/' || true
           else

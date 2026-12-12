@@ -75,6 +75,35 @@ fn read_json_body(resp: ureq::Response) -> serde_json::Value {
     resp.into_json().unwrap_or(serde_json::Value::Null)
 }
 
+/// First ~240 chars of a response body, whitespace-collapsed — used when a
+/// server returns something we can't parse as JSON (HTML error page, empty
+/// body, …) so the UI never shows a blank error again.
+fn raw_excerpt(body: &str) -> String {
+    let collapsed: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        "<empty body>".into()
+    } else if collapsed.chars().count() > 240 {
+        let cut: String = collapsed.chars().take(240).collect();
+        format!("{cut}...")
+    } else {
+        collapsed
+    }
+}
+
+/// Normalize the RPS ticket for `user.auth.xboxlive.com`:
+/// - plain MSA tokens from `login.live.com` are sent unprefixed;
+/// - `d=`-prefixed delegation-compact JWE tickets are rejected there with
+///   `X-Err: 00000005` and must travel as `t=` instead.
+fn normalize_rps_ticket(token: &str) -> String {
+    if let Some(rest) = token.strip_prefix("d=") {
+        if rest.split('.').count() == 5 {
+            return format!("t={rest}");
+        }
+        return rest.to_string();
+    }
+    token.to_string()
+}
+
 /// Map a failed JSON body's `error`/`error_description` to a message.
 fn oauth_error(status: u16, body: &serde_json::Value) -> AuthError {
     let code = body.get("error").and_then(|v| v.as_str()).unwrap_or("");
@@ -234,18 +263,22 @@ pub struct XblToken {
 }
 
 pub fn xbox_user_token(ms_access_token: &str) -> Result<XblToken, AuthError> {
-    // MSA tokens from login.live.com are sent as a bare RPS ticket.
+    // Request shape matches known-good Rust implementations (azalea-auth):
+    // Accept + contract-version headers, RelyingParty/TokenType body, and an
+    // unprefixed MSA ticket from login.live.com.
     let body = json!({
         "Properties": {
             "AuthMethod": "RPS",
             "SiteName": "user.auth.xboxlive.com",
-            "RpsTicket": ms_access_token,
+            "RpsTicket": normalize_rps_ticket(ms_access_token),
         },
-        "Version": "1",
+        "RelyingParty": "http://auth.xboxlive.com",
+        "TokenType": "JWT",
     });
     let resp = agent()
         .post("https://user.auth.xboxlive.com/user/authenticate")
         .set("Content-Type", "application/json")
+        .set("Accept", "application/json")
         .set("x-xbl-contract-version", "1")
         .send_json(body);
     match resp {
@@ -269,14 +302,35 @@ pub fn xbox_user_token(ms_access_token: &str) -> Result<XblToken, AuthError> {
             Ok(XblToken { token, uhs })
         }
         Err(ureq::Error::Status(code, r)) => {
-            let body = read_json_body(r);
+            // Some rejections carry the reason only in the `X-Err` response
+            // header with an empty body — extract every known location.
+            let header_xerr = r.header("x-err").map(str::to_string);
+            let raw = r.into_string().unwrap_or_default();
+            let body: serde_json::Value =
+                serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
             let detail = body
                 .get("XErr")
-                .and_then(|v| v.as_u64())
-                .map(|c| format!("XErr {c}"))
-                .or_else(|| body.get("Message").and_then(|m| m.as_str()).map(str::to_string))
-                .unwrap_or_default();
-            Err(AuthError::http(code, format!("Xbox Live auth failed: {detail}")))
+                .map(|v| match v {
+                    serde_json::Value::Number(n) => format!("XErr {n}"),
+                    serde_json::Value::String(st) => format!("XErr {st}"),
+                    _ => "XErr ?".to_string(),
+                })
+                .or_else(|| header_xerr.map(|h| format!("X-Err {h}")))
+                .or_else(|| {
+                    body.get("Message")
+                        .and_then(|m| m.as_str())
+                        .map(str::to_string)
+                })
+                .or_else(|| {
+                    body.get("error")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| raw_excerpt(&raw));
+            Err(AuthError::http(
+                code,
+                format!("Xbox Live auth failed (HTTP {code}): {detail}"),
+            ))
         }
         Err(e) => Err(AuthError::msg(format!("Xbox auth failed: {e}"))),
     }
@@ -305,6 +359,7 @@ pub fn xsts_authorize(user_token: &str, relying_party: &str) -> Result<XstsToken
     let resp = agent()
         .post("https://xsts.auth.xboxlive.com/xsts/authorize")
         .set("Content-Type", "application/json")
+        .set("Accept", "application/json")
         .set("x-xbl-contract-version", "1")
         .send_json(body);
     match resp {
@@ -325,7 +380,12 @@ pub fn xsts_authorize(user_token: &str, relying_party: &str) -> Result<XstsToken
             Ok(XstsToken { token, uhs })
         }
         Err(ureq::Error::Status(code, r)) => {
-            let body = read_json_body(r);
+            let r_header_and_body = (
+                r.header("x-err").map(str::to_string),
+                r.into_string().unwrap_or_default(),
+            );
+            let body: serde_json::Value =
+                serde_json::from_str(&r_header_and_body.1).unwrap_or(serde_json::Value::Null);
             let xerr = body.get("XErr").and_then(|v| v.as_u64());
             let message = match xerr {
                 Some(2148916233) => {
@@ -340,13 +400,19 @@ pub fn xsts_authorize(user_token: &str, relying_party: &str) -> Result<XstsToken
                     .and_then(|m| m.as_str())
                     .map(|m| format!("{m} (XErr {other})"))
                     .unwrap_or_else(|| format!("XSTS denied (XErr {other})")),
-                None => body
-                    .get("Message")
-                    .and_then(|m| m.as_str())
-                    .unwrap_or("XSTS authorization failed")
-                    .to_string(),
+                None => {
+                    let raw = r_header_and_body.1;
+                    body.get("Message")
+                        .and_then(|m| m.as_str())
+                        .map(str::to_string)
+                        .or_else(|| r_header_and_body.0.map(|h| format!("X-Err {h}")))
+                        .unwrap_or_else(|| raw_excerpt(&raw))
+                }
             };
-            Err(AuthError::http(code, message))
+            Err(AuthError::http(
+                code,
+                format!("{message} (HTTP {code})"),
+            ))
         }
         Err(e) => Err(AuthError::msg(format!("XSTS request failed: {e}"))),
     }
@@ -374,6 +440,7 @@ pub fn minecraft_login(xsts: &XstsToken) -> Result<McToken, AuthError> {
     let resp = agent()
         .post("https://api.minecraftservices.com/authentication/login_with_xbox")
         .set("Content-Type", "application/json")
+        .set("Accept", "application/json")
         .send_json(body);
     match resp {
         Ok(r) => {
@@ -398,10 +465,15 @@ pub fn minecraft_login(xsts: &XstsToken) -> Result<McToken, AuthError> {
                 .unwrap_or_else(|| body.to_string());
             let hint = if detail.contains("Invalid app registration") || code == 403 {
                 format!("{detail} — Minecraft services rejected this app registration (client id {})", CLIENT_ANDROID.client_id)
+            } else if detail.is_empty() || detail == "null" {
+                raw_excerpt(&body.to_string())
             } else {
                 detail
             };
-            Err(AuthError::http(code, hint))
+            Err(AuthError::http(
+                code,
+                format!("Minecraft login failed (HTTP {code}): {hint}"),
+            ))
         }
         Err(e) => Err(AuthError::msg(format!("Minecraft login failed: {e}"))),
     }
@@ -486,6 +558,7 @@ pub fn chain_request(
     let body = json!({ "identityPublicKey": client_public_key_spki_b64 });
     let resp = agent()
         .post("https://multiplayer.minecraft.net/authentication")
+        .set("Accept", "application/json")
         .set("User-Agent", "MCPE/Android")
         .set("Client-Version", client_version)
         .set("Content-Type", "application/json")
@@ -580,6 +653,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rps_ticket_normalization() {
+        // Plain live.com tokens travel unprefixed.
+        assert_eq!(normalize_rps_ticket("Ew0AAAabc"), "Ew0AAAabc");
+        // A stray d= prefix on a standard JWT is stripped.
+        assert_eq!(normalize_rps_ticket("d=eyJhbGciOiJSUzI1NiJ9.aa.bb"), "eyJhbGciOiJSUzI1NiJ9.aa.bb");
+        // Delegation-compact JWE (five parts) must travel as t=.
+        assert_eq!(
+            normalize_rps_ticket("d=eyJhbGciOiJBMjU2S3cifQ.a.b.c.d"),
+            "t=eyJhbGciOiJBMjU2S3cifQ.a.b.c.d"
+        );
+    }
+
+    #[test]
+    fn raw_excerpt_handles_empty_and_html() {
+        assert_eq!(raw_excerpt(""), "<empty body>");
+        assert_eq!(raw_excerpt("  \n\t "), "<empty body>");
+        let html = "<html><body>400 Bad Request</body></html>";
+        assert_eq!(raw_excerpt(html), html);
+        let long = "x".repeat(500);
+        assert!(raw_excerpt(&long).chars().count() < 250);
+    }
+
+    #[test]
     fn form_encode_escapes() {
         assert_eq!(form_encode("a b"), "a+b");
         assert_eq!(form_encode("x=y&z"), "x%3Dy%26z");
@@ -615,6 +711,25 @@ mod tests {
         use p384::ecdsa::signature::Verifier;
         let verifier = p384::ecdsa::VerifyingKey::from(&key);
         assert!(verifier.verify(msg.as_bytes(), &sig).is_ok());
+    }
+
+    /// CI-only live probe: exercises the real Xbox Live RPS endpoint with a
+    /// deliberately invalid ticket. It proves the endpoint is reachable and
+    /// shows the exact status/body/header shape our error parser has to
+    /// digest (the device UI previously showed a blank error detail).
+    #[test]
+    fn xbox_rps_error_probe() {
+        if std::env::var("CI").is_err() {
+            eprintln!("skipping live probe (not CI)");
+            return;
+        }
+        match xbox_user_token("Ew0-invalid-probe-ticket") {
+            Ok(_) => println!("PROBE xbox_rps UNEXPECTED-OK (invalid ticket accepted?)"),
+            Err(e) => println!(
+                "PROBE xbox_rps status={:?} err={}",
+                e.status, e.message
+            ),
+        }
     }
 
     /// CI-only live probe: exercises the real device-code endpoint so the

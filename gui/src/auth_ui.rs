@@ -142,6 +142,7 @@ impl AuthUi {
                     self.op_status = "signed in".into();
                 }
                 LoginUpdate::Failed { message } => {
+                    relay_engine::log_error!("auth", "microsoft sign-in failed: {message}");
                     self.dialog.error = Some(message);
                     finished = true;
                 }
