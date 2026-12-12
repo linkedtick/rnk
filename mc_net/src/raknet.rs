@@ -8,8 +8,13 @@
 use std::net::{Ipv4Addr, SocketAddr};
 
 /// The16-byte RakNet magic prefix.
+/// The real RakNet/Bedrock `OFFLINE_MESSAGE_DATA_ID` (RakLib's well-known
+/// constant, verified against pmmp/RakLib, go-raknet and the
+/// bedrock-compass golden bytes). Servers silently drop pings whose magic
+/// differs — an earlier copy of these bytes was wrong and made every Test
+/// probe time out against every server.
 pub const MAGIC: [u8; 16] = [
-    0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfd, 0xfd, 0xfd, 0xfc, 0xfc, 0xfc, 0xfb, 0xfb, 0xfb,
+    0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfe, 0xfd, 0xfd, 0xfd, 0xfd, 0x12, 0x34, 0x56, 0x78,
 ];
 
 pub const UNCONNECTED_PING: u8 = 0x01;

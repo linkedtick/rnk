@@ -351,6 +351,37 @@ impl DashState {
                     .color(theme::palette::WARNING),
                 );
             }
+            // Loopback self-test result: multicast + broadcast, as Minecraft
+            // would send them. Both ok = packets CAN arrive on this device
+            // (then the counter above says whether MC's query did); FAILED
+            // = the local path (interface/lock) is the problem.
+            if store.settings.lan_advertise {
+                match status.lan_self_test {
+                    None => {
+                        ui.label(
+                            egui::RichText::new("LAN self-test running…")
+                                .size(13.0)
+                                .color(s.on_surface_variant),
+                        );
+                    }
+                    Some((multicast, broadcast)) => {
+                        let line = format!(
+                            "LAN self-test: multicast {}, broadcast {}",
+                            if multicast { "ok" } else { "FAILED" },
+                            if broadcast { "ok" } else { "FAILED" },
+                        );
+                        ui.label(
+                            egui::RichText::new(line)
+                                .size(13.0)
+                                .color(if multicast && broadcast {
+                                    s.on_surface_variant
+                                } else {
+                                    theme::palette::WARNING
+                                }),
+                        );
+                    }
+                }
+            }
             let mut problems: Vec<String> = Vec::new();
             if !status.lan_port_bound {
                 problems.push("advertisement socket not bound".into());

@@ -31,7 +31,10 @@ pub const LAN_MULTICAST_GROUP: [u8; 4] = [224, 0, 2, 60];
 /// Detects an unconnected ping (0x01/0x02 with RakNet magic) and returns
 /// the echoed time, or `None` for anything else.
 pub fn parse_lan_ping(payload: &[u8]) -> Option<i64> {
-    if payload.len() < 33 {
+    //25 bytes = type + time + magic (client guid optional — some
+    // implementations omit it); the magic and type checks below still
+    // guarantee this is really an unconnected ping.
+    if payload.len() < 25 {
         return None;
     }
     if payload[0] != RAKNET_UNCONNECTED_PING && payload[0] != 0x02 {

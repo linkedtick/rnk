@@ -54,6 +54,8 @@ pub struct Snapshot {
     pub lan_multicast_joined: bool,
     /// Unconnected LAN pings answered since the relay started.
     pub lan_pings_rx: u64,
+    /// Post-start LAN self-test result (multicast, broadcast).
+    pub lan_self_test: Option<(bool, bool)>,
     pub error: Option<String>,
 }
 
@@ -73,8 +75,42 @@ struct Core {
     lan_suppressed: bool,
     /// Modules: log every answered LAN ping with its source address.
     ping_log: bool,
+    /// Post-start loopback self-test: (multicast ok, broadcast ok) once
+    /// run; `None` while pending (or when advertising is disabled).
+    lan_self_test: Option<(bool, bool)>,
     lan_port_bound: bool,
     lan_multicast_joined: bool,
+}
+
+/// Sends one unconnected ping to `target` and waits briefly for a pong —
+/// the post-start LAN self-test's probe (same packet Minecraft's Friends
+/// list sends, from this device, through this device's own loopback).
+fn lan_self_probe(target: SocketAddr) -> bool {
+    let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else {
+        return false;
+    };
+    let _ = sock.set_broadcast(true);
+    let _ = sock.set_read_timeout(Some(Duration::from_millis(700)));
+    let mut ping = Vec::with_capacity(33);
+    ping.push(protocol::RAKNET_UNCONNECTED_PING);
+    ping.extend_from_slice(&(now_ms() as i64).to_be_bytes());
+    ping.extend_from_slice(&protocol::RAKNET_MAGIC);
+    // Marker guid: lets Thread C recognize (and skip logging) this probe.
+    ping.extend_from_slice(&(0x5E1F_00D0_C0FF_EE01u64 as i64).to_be_bytes());
+    if sock.send_to(&ping, target).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 2048];
+    loop {
+        match sock.recv_from(&mut buf) {
+            Ok((n, _)) => {
+                if n > 0 && buf[0] == protocol::RAKNET_UNCONNECTED_PONG {
+                    return true;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
 }
 
 /// Source IPv4 of the default route (no packet is sent — UDP `connect`
@@ -105,6 +141,12 @@ struct Counters {
     /// Unconnected LAN pings answered (both listeners) — surfaced in the
     /// Dashboard status so an empty Minecraft LAN list is diagnosable.
     lan_pings_rx: AtomicU64,
+    /// First real LAN ping after start is logged unconditionally (raw
+    /// bytes included) — proves whether Minecraft's query arrived.
+    lan_first_logged: AtomicBool,
+    /// A rejected ping-shaped or foreign datagram on the LAN port was
+    /// logged once — surfaces packets we cannot answer.
+    lan_foreign_logged: AtomicBool,
 }
 
 impl Default for Counters {
@@ -116,6 +158,8 @@ impl Default for Counters {
             bytes_out: AtomicU64::new(0),
             last_v4: AtomicU64::new(0),
             lan_pings_rx: AtomicU64::new(0),
+            lan_first_logged: AtomicBool::new(false),
+            lan_foreign_logged: AtomicBool::new(false),
         }
     }
 }
@@ -175,6 +219,7 @@ impl RelayEngine {
                     lan_port_bound: false,
                     lan_multicast_joined: false,
                     lan_pings_rx: self.counters.lan_pings_rx.load(Ordering::Relaxed),
+                    lan_self_test: None,
                     error: Some("engine state poisoned".into()),
                 }
             }
@@ -196,6 +241,7 @@ impl RelayEngine {
             lan_port_bound: guard.lan_port_bound,
             lan_multicast_joined: guard.lan_multicast_joined,
             lan_pings_rx: self.counters.lan_pings_rx.load(Ordering::Relaxed),
+            lan_self_test: guard.lan_self_test,
             error: guard.error.clone(),
         }
     }
@@ -261,6 +307,8 @@ impl RelayEngine {
         self.counters.bytes_out.store(0, Ordering::Relaxed);
         self.counters.last_v4.store(0, Ordering::Relaxed);
         self.counters.lan_pings_rx.store(0, Ordering::Relaxed);
+        self.counters.lan_first_logged.store(false, Ordering::Relaxed);
+        self.counters.lan_foreign_logged.store(false, Ordering::Relaxed);
 
         self.stop.store(false, Ordering::SeqCst);
 
@@ -378,6 +426,23 @@ impl RelayEngine {
                                 counters_a
                                     .lan_pings_rx
                                     .fetch_add(1, Ordering::Relaxed);
+                                if !counters_a
+                                    .lan_first_logged
+                                    .swap(true, Ordering::Relaxed)
+                                {
+                                    let hex = buf[..n.min(48)]
+                                        .iter()
+                                        .map(|b| format!("{b:02x}"))
+                                        .collect::<Vec<_>>()
+                                        .join(" ");
+                                    logs().push(
+                                        "info",
+                                        "relay",
+                                        format!(
+                                            "LAN ping received from {from} (local :{local_port}, {n} bytes): {hex}"
+                                        ),
+                                    );
+                                }
                                 if ping_log_a {
                                     logs().push(
                                         "info",
@@ -521,6 +586,32 @@ impl RelayEngine {
                                     counters_c
                                         .lan_pings_rx
                                         .fetch_add(1, Ordering::Relaxed);
+                                    // First non-self ping after start is logged
+                                    // unconditionally with its raw bytes — the
+                                    // decisive "did Minecraft's discovery query
+                                    // arrive" diagnostic (self-test probes carry
+                                    // our own marker guid and are skipped).
+                                    let is_self = n >= 33
+                                        && buf[25..33]
+                                            == (0x5E1F_00D0_C0FF_EE01u64 as i64).to_be_bytes();
+                                    if !is_self
+                                        && !counters_c
+                                            .lan_first_logged
+                                            .swap(true, Ordering::Relaxed)
+                                    {
+                                        let hex = buf[..n.min(48)]
+                                            .iter()
+                                            .map(|b| format!("{b:02x}"))
+                                            .collect::<Vec<_>>()
+                                            .join(" ");
+                                        logs().push(
+                                            "info",
+                                            "relay",
+                                            format!(
+                                                "LAN ping received from {from} ({n} bytes): {hex}"
+                                            ),
+                                        );
+                                    }
                                     if ping_log_c {
                                         logs().push(
                                             "info",
@@ -531,6 +622,35 @@ impl RelayEngine {
                                     if !lan_suppressed_c {
                                         let pong = protocol::build_lan_pong(echo, game_port);
                                         let _ = sock.send_to(&pong, from);
+                                    }
+                                } else if !counters_c
+                                    .lan_foreign_logged
+                                    .swap(true, Ordering::Relaxed)
+                                {
+                                    // Something talked to :19132 that we could
+                                    // not answer — e.g. a client dialing the
+                                    // discovery port directly, or a ping with
+                                    // the wrong magic/length.
+                                    let shape = buf[..n]
+                                        .first()
+                                        .is_some_and(|b| *b == 0x01 || *b == 0x02);
+                                    if shape {
+                                        logs().push(
+                                            "warn",
+                                            "relay",
+                                            format!(
+                                                "rejected LAN ping from {from} ({n} bytes) — magic/length mismatch"
+                                            ),
+                                        );
+                                    } else {
+                                        logs().push(
+                                            "info",
+                                            "relay",
+                                            format!(
+                                                "non-ping datagram on :19132 from {from} ({n} bytes, first 0x{:02x}) — not forwarded",
+                                                buf[0]
+                                            ),
+                                        );
                                     }
                                 }
                             }
@@ -576,6 +696,7 @@ impl RelayEngine {
             guard.started_at = Some(Instant::now());
             guard.lan_port_bound = lan_port_bound;
             guard.lan_multicast_joined = lan_multicast_joined;
+            guard.lan_self_test = None;
         }
 
         logs().push(
@@ -590,6 +711,40 @@ impl RelayEngine {
                 protocol::PROTOCOL_VERSION
             ),
         );
+
+        // LAN self-test: emulate Minecraft's own discovery query (multicast
+        // AND broadcast to :19132) once the responders are up. The result
+        // splits "packets never arrive" from "reply is wrong" — the two
+        // remaining causes of an empty Friends → LAN list.
+        if !lan_suppressed && lan_port_bound {
+            let stop_st = Arc::clone(&self.stop);
+            let core_st = Arc::clone(&self.core);
+            let _ = thread::Builder::new()
+                .name("lan-selftest".into())
+                .spawn(move || {
+                    thread::sleep(Duration::from_millis(400));
+                    if stop_st.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let m = lan_self_probe(SocketAddr::from((
+                        Ipv4Addr::new(224, 0, 2, 60),
+                        protocol::DEFAULT_PORT,
+                    )));
+                    let b = lan_self_probe(SocketAddr::from((
+                        Ipv4Addr::new(255, 255, 255, 255),
+                        protocol::DEFAULT_PORT,
+                    )));
+                    if let Ok(mut g) = core_st.lock() {
+                        g.lan_self_test = Some((m, b));
+                    }
+                    let word = |ok: bool| if ok { "ok" } else { "FAILED" };
+                    logs().push(
+                        "info",
+                        "relay",
+                        format!("LAN self-test: multicast {}, broadcast {}", word(m), word(b)),
+                    );
+                });
+        }
         Ok(())
     }
 
