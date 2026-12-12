@@ -13,6 +13,7 @@ use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL
 use base64::Engine;
 use p256::ecdsa::signature::hazmat::PrehashSigner;
 use p256::ecdsa::Signature;
+use p256::elliptic_curve::sec1::ToEncodedPoint;
 use p256::SecretKey;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -176,7 +177,10 @@ fn obtain_device_token(key: &SecretKey) -> Result<String, AuthError> {
             .map_err(|e| AuthError::msg(format!("device token response: {e}"))),
         Err(ureq::Error::Status(code, r)) => Err(AuthError::http(
             code,
-            format!("device token failed (HTTP {code}): {}", crate::flow::raw_excerpt(&r)),
+            format!(
+                "device token failed (HTTP {code}): {}",
+                crate::flow::raw_excerpt(&r.into_string().unwrap_or_default())
+            ),
         )),
         Err(e) => Err(AuthError::msg(format!("device token request: {e}"))),
     }
@@ -199,7 +203,7 @@ struct SisuRequest {
     device_token: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 struct UhsClaims {
     #[serde(default)]
@@ -243,7 +247,7 @@ fn sisu_authorize(
 ) -> Result<SisuResponse, AuthError> {
     let body = serde_json::to_vec(&SisuRequest {
         access_token: rps_ticket(ms_access_token),
-        app_id: crate::flow::CLIENT_ANDROID.into(),
+        app_id: crate::flow::CLIENT_ANDROID.client_id.into(),
         proof_key: ProofKey::new(key),
         relying_party: relying_party.into(),
         sandbox: "RETAIL".into(),
@@ -267,7 +271,10 @@ fn sisu_authorize(
             .map_err(|e| AuthError::msg(format!("SISU response: {e}"))),
         Err(ureq::Error::Status(code, r)) => Err(AuthError::http(
             code,
-            format!("SISU authorize failed (HTTP {code}): {}", crate::flow::raw_excerpt(&r)),
+            format!(
+                "SISU authorize failed (HTTP {code}): {}",
+                crate::flow::raw_excerpt(&r.into_string().unwrap_or_default())
+            ),
         )),
         Err(e) => Err(AuthError::msg(format!("SISU authorize request: {e}"))),
     }
@@ -293,19 +300,22 @@ pub fn fetch_xbox_identity(ms_access_token: &str) -> Result<XboxIdentity, AuthEr
         {
             Ok(resp) => {
                 if let Some(auth) = resp.authorization_token.as_ref() {
-                    if let Some(uhs) = uhs(auth) {
+                    let auth_uhs = uhs(auth);
+                    let user = resp.user_token.as_ref().and_then(uhs).map(|u| XblToken {
+                        token: resp
+                            .user_token
+                            .as_ref()
+                            .map(|t| t.token.clone())
+                            .unwrap_or_default(),
+                        uhs: u,
+                    });
+                    if let Some(uhs) = auth_uhs {
                         return Ok(XboxIdentity {
                             xsts: XstsToken {
                                 token: auth.token.clone(),
                                 uhs,
                             },
-                            user: match resp.user_token.as_ref().and_then(uhs) {
-                                Some(u) => Some(XblToken {
-                                    token: resp.user_token.as_ref().map(|t| t.token.clone()).unwrap_or_default(),
-                                    uhs: u,
-                                }),
-                                None => None,
-                            },
+                            user,
                         });
                     }
                     errors.push("SISU returned a token without display claims".to_string());
