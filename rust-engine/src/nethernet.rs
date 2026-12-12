@@ -88,7 +88,10 @@ fn aes_ecb_decrypt(key: &[u8; 32], src: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn hmac_sha256(key: &[u8; 32], payload: &[u8]) -> [u8; 32] {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("hmac accepts any key length");
+    // Mac::new_from_slice is ambiguous with KeyInit's (both traits are in
+    // scope for the AES side), so name the trait explicitly.
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key)
+        .expect("hmac accepts any key length");
     mac.update(payload);
     mac.finalize().into_bytes().into()
 }

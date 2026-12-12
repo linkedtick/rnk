@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use crate::logging::{logs, now_ms};
+use crate::nethernet;
 use crate::protocol;
 
 /// Workers wake at most this often while idle, which bounds stop latency

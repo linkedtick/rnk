@@ -21,7 +21,7 @@ hmac = "0.12"
 sha2 = "0.10"
 # SO_REUSEADDR/SO_REUSEPORT so the responder can share UDP 7551 with
 # Minecraft itself (the game holds that port while it runs).
-socket2 = "0.5"
+socket2 = { version = "0.5", features = ["all"] } # "all" gates set_reuse_port
 
 [profile.release]
 lto = true
