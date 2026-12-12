@@ -1,5 +1,5 @@
 //! Dashboard content — the nibiru reference cards: Microsoft account
-//! warning (or signed-in status) and the Detected Application card with the
+//! sign-in alert (only when signed out) and the Selected Application card with the
 //! dynamically detected Minecraft version, plus inline connection status.
 //! The Connect action lives in the shell's floating FAB.
 
@@ -41,7 +41,7 @@ impl DashState {
         self.error.clear();
     }
 
-    pub fn on_op_done(&mut self, op: OpDone) {
+    pub fn on_op_done(&mut self, op: OpDone, auto_launch: bool) {
         self.busy = false;
         match op {
             OpDone::Start(Ok(())) => {
@@ -49,21 +49,29 @@ impl DashState {
                 self.error_dialog = None;
                 // The relay and its LAN entry are live — bring Minecraft up
                 // so the game is ready on the Friends → LAN Games list.
-                match crate::mc_detect::launch_minecraft() {
-                    Ok(()) => relay_engine::log_info!("gui", "Minecraft launched"),
-                    Err(e) => {
-                        relay_engine::log_warn!("gui", "could not launch Minecraft: {e}");
-                        // The relay IS running — say so instead of only
-                        // logging (the report was "Connect did nothing").
-                        self.error_dialog = Some((
-                            "Relay is running".into(),
-                            format!(
-                                "The relay started, but Minecraft couldn't be opened \
-                                 automatically:\n{e}\n\nOpen Minecraft from your home \
-                                 screen — the LAN entry appears under Friends → LAN Games."
-                            ),
-                        ));
+                // Gated by the "Auto-launch Minecraft" module toggle.
+                if auto_launch {
+                    match crate::mc_detect::launch_minecraft() {
+                        Ok(()) => relay_engine::log_info!("gui", "Minecraft launched"),
+                        Err(e) => {
+                            relay_engine::log_warn!("gui", "could not launch Minecraft: {e}");
+                            // The relay IS running — say so instead of only
+                            // logging (the report was "Connect did nothing").
+                            self.error_dialog = Some((
+                                "Relay is running".into(),
+                                format!(
+                                    "The relay started, but Minecraft couldn't be opened \
+                                     automatically:\n{e}\n\nOpen Minecraft from your home \
+                                     screen — the LAN entry appears under Friends → LAN Games."
+                                ),
+                            ));
+                        }
                     }
+                } else {
+                    relay_engine::log_info!(
+                        "gui",
+                        "auto-launch module off — open Minecraft manually"
+                    );
                 }
             }
             OpDone::Start(Err(e)) => self.fail(e),
@@ -158,6 +166,10 @@ impl DashState {
             host,
             port,
             local_port: local,
+            multicast_lock: store.settings.multicast_lock,
+            wake_lock: store.settings.wake_lock,
+            lan_advertise: store.settings.lan_advertise,
+            ping_log: store.settings.ping_log,
         }) {
             self.busy = false;
             self.fail("Engine busy — try again.");
@@ -177,7 +189,7 @@ impl DashState {
     }
 
     /// The Dashboard cards (nibiru geometry): Microsoft account card, then
-    /// the Detected Application card, then inline status messages.
+    /// the Selected Application card, then inline status messages.
     #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
@@ -191,138 +203,101 @@ impl DashState {
     ) {
         let s = theme::scheme();
 
-        // --- Microsoft account card (warning / signed-in status) ---
-        let signed_in = auth.current().is_some();
-        let inner = theme::card(ui, |ui| {
-            ui.set_min_height(50.0);
-            ui.horizontal_centered(|ui| {
-                let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(42.0, 42.0), egui::Sense::hover());
-                if signed_in {
-                    theme::check_circle_icon(ui.painter(), icon_rect.shrink(2.0), s.primary);
-                } else {
-                    theme::warning_icon(ui.painter(), icon_rect.shrink(2.0), s.error);
-                }
-                ui.add_space(18.0);
-                ui.vertical(|ui| {
-                    if signed_in {
-                        let acc = auth.current().expect("checked above").clone();
-                        let name =
-                            acc.gamertag.clone().unwrap_or_else(|| acc.remark.clone());
-                        ui.label(
-                            egui::RichText::new("Microsoft account")
-                                .font(egui::FontId::proportional(16.0))
-                                .strong()
-                                .color(s.on_surface),
-                        );
-                        ui.add_space(5.0);
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Signed in as {name}\nTap to manage your Microsoft account."
-                            ))
-                            .font(egui::FontId::proportional(14.5))
-                            .color(s.on_surface_variant),
-                        );
-                    } else {
-                        ui.label(
-                            egui::RichText::new("Sign in to a Microsoft account")
-                                .font(egui::FontId::proportional(16.0))
-                                .strong()
-                                .color(s.on_surface),
-                        );
-                        ui.add_space(5.0);
-                        ui.label(
-                            egui::RichText::new(
-                                "You need to sign in with a Microsoft account\nto use the client.",
-                            )
-                            .font(egui::FontId::proportional(14.5))
-                            .color(s.on_surface_variant),
-                        );
-                    }
-                });
-            });
-        });
-        // Whole-card click → Accounts page (nibiru warning card is tappable
-        // in the reference).
-        let resp = ui.interact(
-            inner.response.rect,
-            ui.make_persistent_id("ms_account_card"),
-            egui::Sense::click(),
-        );
-        if resp.clicked() {
-            *nav = Tab::Accounts;
-        }
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            // Subtle elevation tint while the tappable card is hovered.
-            let overlay = ui.painter_at(inner.response.rect);
-            overlay.rect_filled(
-                inner.response.rect,
-                17.0,
-                theme::palette::TEXT.gamma_multiply(0.035),
-            );
-        }
-
-        // --- Detected Application card (nibiru geometry) ---
-        ui.add_space(4.0); // card()'s own10 +4 =14 between cards
-        theme::card(ui, |ui| {
-            ui.set_min_height(70.0);
-            ui.horizontal_centered(|ui| {
-                if let Some(texture) = texture {
-                    ui.add(egui::Image::new((
-                        texture.id(),
-                        egui::vec2(42.0, 50.0),
-                    )));
-                } else {
+        // --- Sign-in alert (ProtoHax: shown only while no account is
+        // selected — the signed-in state lives on the Accounts screen) ---
+        if auth.current().is_none() {
+            let inner = theme::card(ui, |ui| {
+                ui.horizontal(|ui| {
                     let (icon_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(48.0, 54.0), egui::Sense::hover());
-                    theme::grass_block_icon(ui.painter(), icon_rect);
-                }
-                ui.add_space(16.0);
-                ui.vertical(|ui| {
+                        ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
+                    theme::warning_icon(ui.painter(), icon_rect, s.error);
+                    ui.add_space(12.0);
                     ui.label(
-                        egui::RichText::new("Detected Application")
-                            .font(egui::FontId::proportional(16.0))
-                            .strong()
-                            .color(s.on_surface),
-                    );
-                    ui.add_space(3.0);
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Minecraft ({})",
-                            crate::mc_detect::MINECRAFT_PACKAGE
-                        ))
-                        .font(egui::FontId::proportional(15.0))
-                        .strong()
+                        egui::RichText::new(
+                            "Sign in a Microsoft account to connect Xbox authenticated servers",
+                        )
+                        .font(egui::FontId::proportional(14.5))
                         .color(s.on_surface),
                     );
-                    ui.add_space(5.0);
-                    match mc_version.map(str::trim).filter(|v| !v.is_empty()) {
-                        Some(version) => {
-                            ui.label(
-                                egui::RichText::new(format!("Current Version: v{version}"))
-                                    .font(egui::FontId::proportional(14.0))
-                                    .color(s.on_surface_variant),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "Recommended Version: v{}",
-                                    mc_auth::CLIENT_VERSION
-                                ))
-                                .font(egui::FontId::proportional(14.0))
-                                .color(s.on_surface_variant),
-                            );
-                        }
-                        None => {
-                            ui.label(
-                                egui::RichText::new("Minecraft is not installed")
-                                    .font(egui::FontId::proportional(14.0))
-                                    .color(s.error),
-                            );
-                        }
-                    }
                 });
             });
+            let resp = ui.interact(
+                inner.response.rect,
+                ui.make_persistent_id("ms_account_card"),
+                egui::Sense::click(),
+            );
+            if resp.clicked() {
+                *nav = Tab::Accounts;
+            }
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                let overlay = ui.painter_at(inner.response.rect);
+                overlay.rect_filled(
+                    inner.response.rect,
+                    17.0,
+                    theme::palette::TEXT.gamma_multiply(0.035),
+                );
+            }
+        }
+
+        // --- Selected Application card (ProtoHax geometry: header line,
+        // round icon + bold name, then Current / Recommended versions) ---
+        theme::card(ui, |ui| {
+            let installed = mc_version.map(str::trim).filter(|v| !v.is_empty());
+            ui.label(
+                egui::RichText::new(if installed.is_some() {
+                    "Selected Application"
+                } else {
+                    "Select an Application"
+                })
+                .font(egui::FontId::proportional(15.5))
+                .color(s.on_surface),
+            );
+            ui.add_space(8.0);
+            match installed {
+                Some(version) => {
+                    ui.horizontal(|ui| {
+                        if let Some(texture) = texture {
+                            ui.add(egui::Image::new((texture.id(), egui::vec2(20.0, 20.0))));
+                        } else {
+                            let (icon_rect, _) =
+                                ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+                            theme::grass_block_icon(ui.painter(), icon_rect);
+                        }
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Minecraft ({})",
+                                crate::mc_detect::MINECRAFT_PACKAGE
+                            ))
+                            .font(egui::FontId::proportional(14.0))
+                            .strong()
+                            .color(s.on_surface),
+                        );
+                    });
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(format!("Current: v{version}"))
+                            .font(egui::FontId::proportional(14.0))
+                            .color(s.on_surface),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Recommended: v{}",
+                            mc_auth::CLIENT_VERSION
+                        ))
+                        .font(egui::FontId::proportional(14.0))
+                        .color(s.on_surface),
+                    );
+                }
+                None => {
+                    ui.label(
+                        egui::RichText::new("No application selected")
+                            .font(egui::FontId::proportional(14.0))
+                            .color(s.on_surface_variant),
+                    );
+                }
+            }
         });
 
         // --- Inline connection status / error (nibiru message slot) ---
@@ -365,10 +340,16 @@ impl DashState {
             }
             ui.add_space(4.0);
             if problems.is_empty() {
+                // The answered-ping counter is the decisive diagnostic for
+                // "Minecraft shows no LAN server": >0 means pings arrive and
+                // the problem is downstream;0 means nothing is received.
                 ui.label(
-                    egui::RichText::new("LAN advertisement active on :19132 — ready for Friends → LAN Games")
-                        .size(13.0)
-                        .color(s.on_surface_variant),
+                    egui::RichText::new(format!(
+                        "LAN advertisement active on :19132 — {} ping(s) answered",
+                        status.lan_pings_rx
+                    ))
+                    .size(13.0)
+                    .color(s.on_surface_variant),
                 );
             } else {
                 ui.label(

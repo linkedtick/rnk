@@ -52,6 +52,8 @@ pub struct Snapshot {
     pub lan_port_bound: bool,
     /// The Wi-Fi multicast group (224.0.2.60) was joined successfully.
     pub lan_multicast_joined: bool,
+    /// Unconnected LAN pings answered since the relay started.
+    pub lan_pings_rx: u64,
     pub error: Option<String>,
 }
 
@@ -66,8 +68,25 @@ struct Core {
     started_at: Option<Instant>,
     clients: HashSet<SocketAddr>,
     error: Option<String>,
+    /// Modules: suppress LAN pong replies (received pings are still
+    /// counted) — defaults to false = advertising on.
+    lan_suppressed: bool,
+    /// Modules: log every answered LAN ping with its source address.
+    ping_log: bool,
     lan_port_bound: bool,
     lan_multicast_joined: bool,
+}
+
+/// Source IPv4 of the default route (no packet is sent — UDP `connect`
+/// only resolves the routing entry). Used to join the LAN multicast group
+/// on the same interface Minecraft's discovery packets leave through.
+fn default_route_local_ipv4() -> Option<Ipv4Addr> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("1.1.1.1:80").ok()?;
+    match sock.local_addr().ok()? {
+        SocketAddr::V4(v4) if !v4.ip().is_unspecified() => Some(*v4.ip()),
+        _ => None,
+    }
 }
 
 /// Per-packet counters and the last client, updated with relaxed atomics.
@@ -83,6 +102,9 @@ struct Counters {
     /// Last client packed as `ip << 16 | port` (0 = none). The local
     /// listener is IPv4-only, so only IPv4 peers can appear here.
     last_v4: AtomicU64,
+    /// Unconnected LAN pings answered (both listeners) — surfaced in the
+    /// Dashboard status so an empty Minecraft LAN list is diagnosable.
+    lan_pings_rx: AtomicU64,
 }
 
 impl Default for Counters {
@@ -93,6 +115,7 @@ impl Default for Counters {
             packets_out: AtomicU64::new(0),
             bytes_out: AtomicU64::new(0),
             last_v4: AtomicU64::new(0),
+            lan_pings_rx: AtomicU64::new(0),
         }
     }
 }
@@ -151,6 +174,7 @@ impl RelayEngine {
                     uptime_ms: 0,
                     lan_port_bound: false,
                     lan_multicast_joined: false,
+                    lan_pings_rx: self.counters.lan_pings_rx.load(Ordering::Relaxed),
                     error: Some("engine state poisoned".into()),
                 }
             }
@@ -171,7 +195,17 @@ impl RelayEngine {
                 .unwrap_or(0),
             lan_port_bound: guard.lan_port_bound,
             lan_multicast_joined: guard.lan_multicast_joined,
+            lan_pings_rx: self.counters.lan_pings_rx.load(Ordering::Relaxed),
             error: guard.error.clone(),
+        }
+    }
+
+    /// Modules: configure LAN advertising + ping logging for the next
+    /// `start()` (read once at start and captured by the worker threads).
+    pub fn set_lan_options(&self, advertise: bool, ping_log: bool) {
+        if let Ok(mut guard) = self.core.lock() {
+            guard.lan_suppressed = !advertise;
+            guard.ping_log = ping_log;
         }
     }
 
@@ -226,8 +260,16 @@ impl RelayEngine {
         self.counters.packets_out.store(0, Ordering::Relaxed);
         self.counters.bytes_out.store(0, Ordering::Relaxed);
         self.counters.last_v4.store(0, Ordering::Relaxed);
+        self.counters.lan_pings_rx.store(0, Ordering::Relaxed);
 
         self.stop.store(false, Ordering::SeqCst);
+
+        // Module options chosen by the GUI (set_lan_options) — captured
+        // once here so the worker threads hold plain bools.
+        let (lan_suppressed, ping_log) = match self.core.lock() {
+            Ok(g) => (g.lan_suppressed, g.ping_log),
+            Err(_) => (false, false),
+        };
 
         // LAN discovery must be established SYNCHRONOUSLY so the status
         // snapshot tells the truth the moment the engine reports Running:
@@ -236,27 +278,42 @@ impl RelayEngine {
         // never sees multicast pings — broadcast only).
         let mut lan_port_bound = local_port == protocol::DEFAULT_PORT;
         let mut lan_multicast_joined = false;
-        let join_group = |sock: &UdpSocket| {
-            sock.join_multicast_v4(
-                &Ipv4Addr::from(protocol::LAN_MULTICAST_GROUP),
-                &Ipv4Addr::UNSPECIFIED,
-            )
+        // Join on the UNSPECIFIED interface (kernel's multicast default)
+        // AND on the default-route interface: on Android the two can differ
+        // (Wi-Fi vs cellular modem), and Minecraft's discovery packets only
+        // loop back through the interface they egress on — membership on
+        // the wrong interface never sees them.
+        let join_group = |sock: &UdpSocket| -> bool {
+            let group = Ipv4Addr::from(protocol::LAN_MULTICAST_GROUP);
+            let mut ok = sock
+                .join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED)
+                .is_ok();
+            if let Some(iface) = default_route_local_ipv4() {
+                match sock.join_multicast_v4(&group, &iface) {
+                    Ok(()) => ok = true,
+                    Err(e) => logs().push(
+                        "warn",
+                        "relay",
+                        format!("LAN multicast join on {iface} failed ({e})"),
+                    ),
+                }
+            }
+            ok
         };
         if local_port == protocol::DEFAULT_PORT {
-            match join_group(&local) {
-                Ok(()) => {
-                    lan_multicast_joined = true;
-                    logs().push(
-                        "info",
-                        "relay",
-                        format!("LAN multicast group joined on :{local_port} (game port)"),
-                    );
-                }
-                Err(e) => logs().push(
+            if join_group(&local) {
+                lan_multicast_joined = true;
+                logs().push(
+                    "info",
+                    "relay",
+                    format!("LAN multicast group joined on :{local_port} (game port)"),
+                );
+            } else {
+                logs().push(
                     "warn",
                     "relay",
-                    format!("LAN multicast join failed ({e}); broadcast pings still answered"),
-                ),
+                    "LAN multicast join failed; broadcast pings still answered",
+                );
             }
         }
         let mut lan_sock: Option<UdpSocket> = None;
@@ -264,13 +321,14 @@ impl RelayEngine {
             match UdpSocket::bind(("0.0.0.0", protocol::DEFAULT_PORT)) {
                 Ok(sock) => {
                     let _ = sock.set_read_timeout(Some(READ_TIMEOUT));
-                    match join_group(&sock) {
-                        Ok(()) => lan_multicast_joined = true,
-                        Err(e) => logs().push(
+                    if join_group(&sock) {
+                        lan_multicast_joined = true;
+                    } else {
+                        logs().push(
                             "warn",
                             "relay",
-                            format!("LAN multicast join failed ({e}); broadcast pings still answered"),
-                        ),
+                            "LAN multicast join failed; broadcast pings still answered",
+                        );
                     }
                     lan_port_bound = true;
                     logs().push(
@@ -302,6 +360,8 @@ impl RelayEngine {
         let stop_a = Arc::clone(&self.stop);
         let core_a = Arc::clone(&self.core);
         let counters_a = Arc::clone(&self.counters);
+        let lan_suppressed_a = lan_suppressed;
+        let ping_log_a = ping_log;
         let local_a = Arc::clone(&local);
         let upstream_a = Arc::clone(&upstream);
         let client_to_upstream = thread::Builder::new()
@@ -315,8 +375,20 @@ impl RelayEngine {
                             // local listener doubles as the LAN responder
                             // when it owns port19132).
                             if let Some(echo) = protocol::parse_lan_ping(&buf[..n]) {
-                                let pong = protocol::build_lan_pong(echo, local_port);
-                                let _ = local_a.send_to(&pong, from);
+                                counters_a
+                                    .lan_pings_rx
+                                    .fetch_add(1, Ordering::Relaxed);
+                                if ping_log_a {
+                                    logs().push(
+                                        "info",
+                                        "relay",
+                                        format!("LAN ping from {from} (local :{local_port})"),
+                                    );
+                                }
+                                if !lan_suppressed_a {
+                                    let pong = protocol::build_lan_pong(echo, local_port);
+                                    let _ = local_a.send_to(&pong, from);
+                                }
                                 continue;
                             }
                             if upstream_a.send_to(&buf[..n], upstream_addr).is_err() {
@@ -434,6 +506,9 @@ impl RelayEngine {
         let mut lan_advertiser: Option<JoinHandle<()>> = None;
         if let Some(sock) = lan_sock {
             let stop_c = Arc::clone(&self.stop);
+            let counters_c = Arc::clone(&self.counters);
+            let lan_suppressed_c = lan_suppressed;
+            let ping_log_c = ping_log;
             let game_port = local_port;
             lan_advertiser = thread::Builder::new()
                 .name("relay-lan".into())
@@ -443,8 +518,20 @@ impl RelayEngine {
                         match sock.recv_from(&mut buf) {
                             Ok((n, from)) => {
                                 if let Some(echo) = protocol::parse_lan_ping(&buf[..n]) {
-                                    let pong = protocol::build_lan_pong(echo, game_port);
-                                    let _ = sock.send_to(&pong, from);
+                                    counters_c
+                                        .lan_pings_rx
+                                        .fetch_add(1, Ordering::Relaxed);
+                                    if ping_log_c {
+                                        logs().push(
+                                            "info",
+                                            "relay",
+                                            format!("LAN ping from {from} (:19132)"),
+                                        );
+                                    }
+                                    if !lan_suppressed_c {
+                                        let pong = protocol::build_lan_pong(echo, game_port);
+                                        let _ = sock.send_to(&pong, from);
+                                    }
                                 }
                             }
                             Err(ref e)

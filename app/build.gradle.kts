@@ -11,8 +11,8 @@ android {
         applicationId = "com.bedrockrelay.client"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         // The native relay engine is built separately with cargo-ndk and is
         // placed into src/main/jniLibs (see rust-engine/README.md).

@@ -32,8 +32,16 @@ pub fn now_ms() -> i64 {
 
 /// `0x01 | time(i64be) | MAGIC | client_guid(i64be)`
 pub fn build_unconnected_ping(time_ms: i64, client_guid: u64) -> Vec<u8> {
+    build_unconnected_ping_typed(UNCONNECTED_PING, time_ms, client_guid)
+}
+
+/// Same as [`build_unconnected_ping`] with an explicit packet id:
+/// `0x01` (unconnected ping) or `0x02` (ping open connections). Some
+/// proxies and bot-filtered servers answer only one of the two, so the
+/// prober alternates.
+pub fn build_unconnected_ping_typed(id: u8, time_ms: i64, client_guid: u64) -> Vec<u8> {
     let mut out = Vec::with_capacity(33);
-    out.push(UNCONNECTED_PING);
+    out.push(id);
     out.extend_from_slice(&time_ms.to_be_bytes());
     out.extend_from_slice(&MAGIC);
     out.extend_from_slice(&(client_guid as i64).to_be_bytes());

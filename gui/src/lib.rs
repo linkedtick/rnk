@@ -8,8 +8,10 @@
 //! workflow behind every visible state.
 
 pub mod auth_ui;
+pub mod dynamic_theme;
 pub mod engine;
 pub mod mc_detect;
+pub mod modules;
 pub mod net_ui;
 pub mod screens;
 pub mod state;
@@ -51,6 +53,12 @@ pub struct RelayApp {
     about_open: bool,
     /// Overflow (⋮) menu open flag (nibiru `show_overflow`).
     overflow_open: bool,
+    /// ProtoHax-style Modules menu (dim + centered card overlay).
+    modules_open: bool,
+    /// Selected rail category inside the Modules menu.
+    modules_cat: usize,
+    /// Expanded module row (shows its settings, if any).
+    module_expanded: Option<&'static str>,
     /// Cached result of the dynamic Minecraft installation check.
     mc_version: Option<String>,
     mc_check_pending: bool,
@@ -87,6 +95,9 @@ impl RelayApp {
             settings_ui: screens::settings::SettingsState,
             about_open: false,
             overflow_open: false,
+            modules_open: false,
+            modules_cat: 0,
+            module_expanded: None,
             mc_version,
             // Check on the FIRST Dashboard visit (the app opens there) —
             // starting false meant detection never ran unless the user
@@ -103,9 +114,15 @@ impl RelayApp {
         let s = theme::scheme();
         match self.tab {
             Tab::Dashboard => {
-                // Overflow row (nibiru): dots button on its own row above
-                // the title.
+                // ProtoHax `LargeTopAppBar`: the title and the ⋮ action
+                // share ONE top row (nibiru stacked them on two rows).
                 ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(CLIENT_NAME)
+                            .font(egui::FontId::proportional(25.0))
+                            .strong()
+                            .color(s.on_surface),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let (rect, resp) =
                             ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::click());
@@ -126,12 +143,6 @@ impl RelayApp {
                     });
                 });
                 ui.add_space(12.0);
-                ui.label(
-                    egui::RichText::new(CLIENT_NAME)
-                        .font(egui::FontId::proportional(25.0))
-                        .strong()
-                        .color(s.on_surface),
-                );
                 // Premium dropdown: fades/slides in without shifting the
                 // page (nibiru's ⋮ menu, animated).
                 let open_t = ui
@@ -139,22 +150,23 @@ impl RelayApp {
                     .animate_bool(ui.id().with("overflow_menu"), self.overflow_open);
                 if open_t > 0.01 {
                     let a = open_t;
+                    let items = ["Logs", "Modules", "About"];
                     let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(172.0, 66.0),
+                        egui::vec2(172.0, 18.0 + items.len() as f32 * 24.0),
                         egui::Sense::hover(),
                     );
                     let p = ui.painter();
                     p.rect_filled(
                         rect,
                         9.0,
-                        theme::with_alpha(theme::palette::CARD, a),
+                        theme::with_alpha(s.surface_container_high, a),
                     );
                     p.rect_stroke(
                         rect,
                         9.0,
                         egui::Stroke::new(0.7, theme::with_alpha(s.outline_variant, a)),
                     );
-                    for (i, label) in ["Logs", "About Nibiru"].iter().enumerate() {
+                    for (i, label) in items.iter().enumerate() {
                         let row = egui::Rect::from_min_size(
                             egui::pos2(
                                 rect.left() + 8.0,
@@ -194,12 +206,15 @@ impl RelayApp {
                             ),
                         );
                         if r.clicked() {
-                            if i == 0 {
+                            match i {
                                 // Logs lives in the ⋮ menu — the nav row is
                                 // ProtoHax's four destinations.
-                                self.tab = Tab::Logs;
-                            } else {
-                                self.about_open = true;
+                                0 => self.tab = Tab::Logs,
+                                1 => {
+                                    self.modules_open = true;
+                                    self.module_expanded = None;
+                                }
+                                _ => self.about_open = true,
                             }
                             self.overflow_open = false;
                         }
@@ -261,7 +276,7 @@ impl RelayApp {
     fn bottom_navigation(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("bottom_navigation")
             .exact_height(gui_layout::NAV_HEIGHT)
-            .frame(egui::Frame::none().fill(theme::palette::NAV).inner_margin(
+            .frame(egui::Frame::none().fill(theme::scheme().surface_container).inner_margin(
                 egui::Margin {
                     left: gui_layout::NAV_MARGIN.0,
                     right: gui_layout::NAV_MARGIN.1,
@@ -291,6 +306,7 @@ impl RelayApp {
                     let label_cy = cell_top + 56.0;
                     let ctx = ui.ctx().clone();
 
+                    let s = theme::scheme();
                     let selected_idx = tabs.iter().position(|(t, _)| *t == self.tab);
                     let vis = ctx.animate_value_with_time(
                         ui.id().with("nav_pill_vis"),
@@ -314,7 +330,7 @@ impl RelayApp {
                             ui.painter().rect_filled(
                                 pill,
                                 egui::Rounding::same(16.0),
-                                theme::with_alpha(theme::palette::PURPLE, vis),
+                                theme::with_alpha(s.secondary_container, vis),
                             );
                         }
                     }
@@ -331,8 +347,13 @@ impl RelayApp {
                             if selected { 1.0 } else { 0.0 },
                             0.18,
                         );
-                        let color =
-                            theme::lerp_color(theme::palette::SECONDARY, theme::palette::TEXT, t);
+                        // M3 NavigationBar: unselected = onSurfaceVariant,
+                        // selected = onSecondaryContainer (both dynamic).
+                        let color = theme::lerp_color(
+                            s.on_surface_variant,
+                            s.on_secondary_container,
+                            t,
+                        );
                         let icon_rect = egui::Rect::from_center_size(
                             egui::pos2(item_rect.center().x, icon_cy),
                             egui::vec2(24.0, 24.0),
@@ -376,7 +397,7 @@ impl RelayApp {
             f.layout_no_wrap(
                 label.to_string(),
                 egui::FontId::proportional(14.0),
-                theme::palette::TEXT,
+                theme::scheme().on_surface,
             )
         });
         // M3 extended FAB:16dp padding,24dp icon,8dp gap, label, min width.
@@ -393,15 +414,17 @@ impl RelayApp {
                 let (rect, response) =
                     ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
                 let painter = ui.painter();
+                // ProtoHax FAB: primaryContainer idle / tertiaryContainer
+                // connected (both dynamic), CARD while busy.
                 let base = if busy {
-                    theme::palette::CARD
+                    theme::scheme().surface_container_high
                 } else if running {
-                    theme::palette::RUNNING
+                    theme::scheme().tertiary_container
                 } else {
                     theme::scheme().primary_container
                 };
                 let fill = if response.hovered() && !busy {
-                    theme::lerp_color(base, theme::palette::TEXT, 0.08)
+                    theme::lerp_color(base, theme::scheme().on_surface, 0.08)
                 } else {
                     base
                 };
@@ -410,18 +433,25 @@ impl RelayApp {
                     egui::pos2(rect.left() + 16.0, rect.center().y - 12.0),
                     egui::vec2(24.0, 24.0),
                 );
+                let content = if busy {
+                    theme::scheme().on_surface
+                } else if running {
+                    theme::scheme().on_tertiary_container
+                } else {
+                    theme::scheme().on_primary_container
+                };
                 if busy {
                     let t = ui.input(|i| i.time) as f32;
-                    theme::spinner(painter, icon_rect, theme::palette::TEXT, t * 6.0);
+                    theme::spinner(painter, icon_rect, content, t * 6.0);
                 } else {
-                    theme::link_icon(painter, icon_rect, theme::palette::TEXT);
+                    theme::link_icon(painter, icon_rect, content);
                 }
                 painter.text(
                     egui::pos2(rect.left() + 48.0, rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     label,
                     egui::FontId::proportional(14.0),
-                    theme::palette::TEXT,
+                    content,
                 );
                 if response.clicked() && !self.dash.busy {
                     if running {
@@ -440,11 +470,217 @@ impl RelayApp {
     }
 }
 
+impl RelayApp {
+    /// ProtoHax's in-game `ConfigureMenu`, ported to an in-app overlay:
+    /// a dimmed backdrop (tap to dismiss), a centered surface card with a
+    /// category rail on the left and a `secondaryContainer` panel of
+    /// module rows (name + M3 switch) on the right. Every switch writes a
+    /// real setting consumed by the engine/launch paths.
+    fn modules_ui(&mut self, ctx: &egui::Context) {
+        if !self.modules_open {
+            return;
+        }
+        let s = theme::scheme();
+        let screen = ctx.screen_rect();
+
+        // Dimmed backdrop — clicking it closes the menu (ProtoHax's
+        // `clickableNoRipple { visibility = false }`).
+        egui::Area::new(egui::Id::new("modules_dim"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.left_top())
+            .show(ctx, |ui| {
+                let (rect, resp) =
+                    ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                ui.painter().rect_filled(
+                    rect,
+                    0.0,
+                    egui::Color32::from_rgba_premultiplied(0, 0, 0, 130),
+                );
+                if resp.clicked() {
+                    self.modules_open = false;
+                    self.module_expanded = None;
+                }
+            });
+
+        let w = (screen.width() * 0.8).max(300.0);
+        let h = screen.height() * 0.9;
+        let origin = egui::pos2(
+            screen.center().x - w / 2.0,
+            screen.center().y - h / 2.0,
+        );
+        egui::Area::new(egui::Id::new("modules_menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(origin)
+            .show(ctx, |ui| {
+                // The card background swallows taps without acting — the
+                // dim layer behind it owns dismissal (ProtoHax's
+                // `clickableNoRipple { }` no-op on the menu card).
+                let (outer, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+                let p = ui.painter();
+                // Outer card: `surface`,12dp corners (ConfigureMenu Card).
+                p.rect_filled(outer, 12.0, s.surface);
+
+                // Left rail (NavigationRail): categories, vertically centered.
+                let rail_w = 82.0f32;
+                let cats = modules::categories();
+                let item_h = 54.0f32;
+                let total = cats.len() as f32 * item_h;
+                let rail_top = outer.center().y - total / 2.0;
+                // Right panel: `secondaryContainer` module list.
+                let panel = egui::Rect::from_min_max(
+                    egui::pos2(outer.left() + rail_w, outer.top()),
+                    outer.max,
+                );
+                p.rect_filled(panel, 12.0, s.secondary_container);
+
+                let cat = cats.get(self.modules_cat).copied().unwrap_or("Relay");
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .max_height(panel.height() - 8.0)
+                    .show(ui, |ui| {
+                        ui.set_min_width(panel.width() - 30.0);
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.add_space(10.0);
+                        for m in modules::MODULES.iter().filter(|m| m.category == cat) {
+                            let expanded = self.module_expanded == Some(m.id);
+                            let row_h = if expanded { 58.0 } else { 48.0 };
+                            // Panel starts right of the rail: rows get a
+                            // 15dp inset inside it (ProtoHax `padding(15,7)`).
+                            let (row, _) = ui.allocate_exact_size(
+                                egui::vec2(
+                                    (ui.available_width() - rail_w - 30.0).max(120.0),
+                                    row_h,
+                                ),
+                                egui::Sense::hover(),
+                            );
+                            let row = row.translate(egui::vec2(rail_w + 15.0, 0.0));
+                            // Row fill: inversePrimary collapsed, primary
+                            // expanded (animated in Compose; instant here).
+                            let fill = if expanded { s.primary } else { s.inverse_primary };
+                            ui.painter().rect_filled(row, 12.0, fill);
+                            let text_col = theme::contrast_text(fill);
+                            ui.painter().text(
+                                egui::pos2(row.left() + 13.0, row.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                m.name,
+                                egui::FontId::proportional(14.5),
+                                text_col,
+                            );
+                            // M3 switch (52×32) on the right.
+                            let sw = egui::Rect::from_center_size(
+                                egui::pos2(row.right() - 13.0 - 26.0, row.center().y),
+                                egui::vec2(52.0, 32.0),
+                            );
+                            let checked = modules::get(&self.store.settings, m.id);
+                            let sw_resp = ui.interact(
+                                sw,
+                                ui.id().with(("module_switch", m.id)),
+                                egui::Sense::click(),
+                            );
+                            let track = if checked {
+                                s.primary
+                            } else {
+                                theme::lerp_color(s.surface, s.outline, 0.6)
+                            };
+                            ui.painter().rect_filled(sw, 16.0, track);
+                            let thumb_c = if checked {
+                                sw.right() - 16.0
+                            } else {
+                                sw.left() + 16.0
+                            };
+                            ui.painter().circle_filled(
+                                egui::pos2(thumb_c, sw.center().y),
+                                10.0,
+                                if checked { s.on_primary } else { s.outline },
+                            );
+                            if sw_resp.clicked() {
+                                let next = !checked;
+                                modules::set(&mut self.store.settings, m.id, next);
+                                self.store.save_settings();
+                                relay_engine::log_info!(
+                                    "gui",
+                                    "module {} = {next}",
+                                    m.id
+                                );
+                            }
+                            if sw_resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            // Row click expands/collapses (ProtoHax card
+                            // onClick) — unless the switch took the click.
+                            let row_resp = ui.interact(
+                                row,
+                                ui.id().with(("module_row", m.id)),
+                                egui::Sense::click(),
+                            );
+                            if row_resp.clicked() && !sw_resp.clicked() {
+                                self.module_expanded =
+                                    if expanded { None } else { Some(m.id) };
+                            }
+                            if row_resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            // ProtoHax rows:15,7 padding →14dp gap.
+                            ui.add_space(14.0);
+                        }
+                        ui.add_space(10.0);
+                    });
+                for (i, cat) in cats.iter().enumerate() {
+                    let cell = egui::Rect::from_min_size(
+                        egui::pos2(outer.left() + (rail_w - 64.0) / 2.0, rail_top + i as f32 * item_h),
+                        egui::vec2(64.0, item_h - 4.0),
+                    );
+                    let selected = self.modules_cat == i;
+                    let icon_c = egui::pos2(cell.center().x, cell.top() + 18.0);
+                    if selected {
+                        // M3 rail indicator: secondaryContainer pill behind
+                        // the icon.
+                        ui.painter().rect_filled(
+                            egui::Rect::from_center_size(icon_c, egui::vec2(56.0, 32.0)),
+                            egui::Rounding::same(16.0),
+                            s.secondary_container,
+                        );
+                    }
+                    let icon_rect = egui::Rect::from_center_size(icon_c, egui::vec2(22.0, 22.0));
+                    let tint = if selected {
+                        s.on_secondary_container
+                    } else {
+                        s.on_surface_variant
+                    };
+                    match *cat {
+                        "Relay" => theme::link_icon(ui.painter(), icon_rect, tint),
+                        _ => theme::grass_block_icon(ui.painter(), icon_rect),
+                    }
+                    ui.painter().text(
+                        egui::pos2(cell.center().x, cell.bottom() - 8.0),
+                        egui::Align2::CENTER_CENTER,
+                        *cat,
+                        egui::FontId::proportional(10.5),
+                        if selected { s.on_surface } else { s.on_surface_variant },
+                    );
+                    let resp = ui.interact(
+                        cell,
+                        ui.id().with(("module_cat", i)),
+                        egui::Sense::click(),
+                    );
+                    if resp.clicked() {
+                        self.modules_cat = i;
+                        self.module_expanded = None;
+                    }
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                }
+            });
+    }
+}
+
 impl eframe::App for RelayApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Poll background workers first so the UI shows fresh state.
         if let Some(op) = self.engine.poll() {
-            self.dash.on_op_done(op);
+            let auto_launch = self.store.settings.auto_launch;
+            self.dash.on_op_done(op, auto_launch);
         }
         self.auth.poll();
         self.auth.poll_op();
@@ -485,15 +721,9 @@ impl eframe::App for RelayApp {
         // the engine state (idle → background, running → accent, error → red).
         #[cfg(target_os = "android")]
         {
-            let st = engine::engine().status();
-            let s = theme::scheme();
-            let color = match st.state {
-                relay_engine::engine::EngineState::Running => {
-                    egui::Color32::from_rgb(0x2A, 0x4A, 0x7F)
-                }
-                relay_engine::engine::EngineState::Error => s.error_container,
-                _ => s.background,
-            };
+            // ProtoHax keeps the system bars transparent — the inset simply
+            // continues the app background in both themes.
+            let color = theme::scheme().background;
             egui::TopBottomPanel::top("status_inset")
                 .exact_height(26.0)
                 .frame(egui::Frame::none().fill(color).inner_margin(egui::Margin::same(0.0)))
@@ -507,7 +737,7 @@ impl eframe::App for RelayApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(theme::palette::BACKGROUND)
+                    .fill(theme::scheme().background)
                     .inner_margin(egui::Margin {
                         left: gui_layout::CONTENT_MARGIN.0,
                         right: gui_layout::CONTENT_MARGIN.1,
@@ -518,39 +748,41 @@ impl eframe::App for RelayApp {
             .show(ctx, |ui| self.central_ui(ui));
 
         self.connect_fab(ctx);
+        self.modules_ui(ctx);
 
         if self.about_open {
             let mut open = self.about_open;
-            egui::Window::new("About Nibiru")
+            let s = theme::scheme();
+            egui::Window::new(CLIENT_NAME)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .open(&mut open)
                 .show(ctx, |ui| {
-                    ui.label(
-                        egui::RichText::new(
-                            "Nibiru Mobile Client — a real Rust client core with a Material \\
-                             design GUI for Minecraft 1.26.66 (protocol 2225).",
-                        )
-                        .size(14.0),
-                    );
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(
-                            "Microsoft sign-in, LAN discovery, RakNet pings and token storage \\
-                             are implemented natively in Rust.",
-                        )
-                        .weak()
-                        .size(13.0),
-                    );
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Version").weak());
-                        ui.label(env!("CARGO_PKG_VERSION"));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("License").weak());
-                        ui.label("MIT");
+                    // ProtoHax `DialogAbout`: app name, version, license line
+                    // and a tappable source-code link.
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(env!("CARGO_PKG_VERSION"))
+                                .color(s.on_surface_variant)
+                                .size(14.0),
+                        );
+                        ui.add_space(12.0);
+                        ui.label(
+                            egui::RichText::new("Licensed under MIT").color(s.on_surface_variant).size(14.0),
+                        );
+                        ui.add_space(6.0);
+                        let link = ui.label(
+                            egui::RichText::new("View our source code on GitHub")
+                                .color(s.primary)
+                                .size(14.0),
+                        );
+                        if link.clicked() {
+                            let _ = crate::mc_detect::open_url("https://github.com/linkedtick/rnk");
+                        }
+                        if link.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
                     });
                 });
             self.about_open = open;
@@ -588,6 +820,7 @@ impl eframe::App for RelayApp {
             || self.auth.op_busy
             || self.dash.busy
             || self.overflow_open
+            || self.modules_open
             || self.dash.error_dialog.is_some()
         {
             repaint = repaint.min(300);

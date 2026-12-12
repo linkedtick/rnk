@@ -290,6 +290,69 @@ pub fn launch_minecraft() -> Result<(), String> {
     })
 }
 
+/// Opens a URL in the system browser (`Intent.ACTION_VIEW`) — used by the
+/// About dialog's source-code link. Desktop builds return `Err`.
+pub fn open_url(url: &str) -> Result<(), String> {
+    with_activity(|env, activity| {
+        let uri_cls = env
+            .find_class("android/net/Uri")
+            .map_err(|_| describe(env, "Uri class"))?;
+        let uri = {
+            let u = env
+                .new_string(url)
+                .map_err(|e| format!("string: {e}"))?;
+            let u_obj: jni::objects::JObject = u.into();
+            env.call_static_method(
+                uri_cls,
+                "parse",
+                "(Ljava/lang/String;)Landroid/net/Uri;",
+                &[jni::objects::JValue::Object(&u_obj)],
+            )
+            .map_err(|_| describe(env, "Uri.parse"))?
+            .l()
+            .map_err(|e| format!("Uri.parse: {e}"))?
+        };
+        let intent = {
+            let cls = env
+                .find_class("android/content/Intent")
+                .map_err(|_| describe(env, "Intent class"))?;
+            let action = {
+                let a = env
+                    .new_string("android.intent.action.VIEW")
+                    .map_err(|e| format!("string: {e}"))?;
+                let a_obj: jni::objects::JObject = a.into();
+                a_obj
+            };
+            env.new_object(
+                cls,
+                "(Ljava/lang/String;Landroid/net/Uri;)V",
+                &[
+                    jni::objects::JValue::Object(&action),
+                    jni::objects::JValue::Object(&uri),
+                ],
+            )
+            .map_err(|_| describe(env, "Intent.<init>"))?
+        };
+        // Required when starting from a non-activity context; harmless
+        // from an Activity (same flag as launch_minecraft).
+        env.call_method(
+            &intent,
+            "addFlags",
+            "(I)Landroid/content/Intent;",
+            &[jni::objects::JValue::Int(0x1000_0000)],
+        )
+        .map_err(|_| describe(env, "Intent.addFlags"))?;
+        env.call_method(
+            activity,
+            "startActivity",
+            "(Landroid/content/Intent;)V",
+            &[jni::objects::JValue::Object(&intent)],
+        )
+        .map_err(|_| describe(env, "startActivity"))?;
+        Ok(())
+    })
+}
+
 // ------------------------------------------------------- multicast lock
 
 thread_local! {

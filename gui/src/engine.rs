@@ -20,7 +20,19 @@ pub fn engine() -> &'static RelayEngine {
 }
 
 pub enum Op {
-    Start { host: String, port: u16, local_port: u16 },
+    Start {
+        host: String,
+        port: u16,
+        local_port: u16,
+        /// Modules: hold the Wi-Fi multicast lock for the session.
+        multicast_lock: bool,
+        /// Modules: hold a partial wake lock for the session.
+        wake_lock: bool,
+        /// Modules: answer LAN discovery pings (Friends → LAN Games).
+        lan_advertise: bool,
+        /// Modules: log every answered LAN ping.
+        ping_log: bool,
+    },
     Stop,
     Ping { host: String, port: u16 },
 }
@@ -46,19 +58,32 @@ impl EngineHandle {
             .spawn(move || {
                 while let Ok(op) = ops_rx.recv() {
                     let done = match op {
-                        Op::Start { host, port, local_port } => {
+                        Op::Start {
+                            host,
+                            port,
+                            local_port,
+                            multicast_lock,
+                            wake_lock,
+                            lan_advertise,
+                            ping_log,
+                        } => {
                             // Android drops multicast traffic without the
                             // Wi-Fi multicast lock — hold it for the LAN
                             // advertisement (non-fatal if unavailable).
-                            if let Err(e) = crate::mc_detect::acquire_multicast_lock() {
-                                relay_engine::log_warn!("gui", "multicast lock: {e}");
+                            if multicast_lock {
+                                if let Err(e) = crate::mc_detect::acquire_multicast_lock() {
+                                    relay_engine::log_warn!("gui", "multicast lock: {e}");
+                                }
                             }
                             // Keep the CPU awake: the relay answers LAN
                             // pings while Minecraft is foregrounded and
                             // this app is backgrounded.
-                            if let Err(e) = crate::mc_detect::acquire_wake_lock() {
-                                relay_engine::log_warn!("gui", "wake lock: {e}");
+                            if wake_lock {
+                                if let Err(e) = crate::mc_detect::acquire_wake_lock() {
+                                    relay_engine::log_warn!("gui", "wake lock: {e}");
+                                }
                             }
+                            engine().set_lan_options(lan_advertise, ping_log);
                             let result = engine().start(&host, port, local_port);
                             if result.is_err() {
                                 crate::mc_detect::release_multicast_lock();

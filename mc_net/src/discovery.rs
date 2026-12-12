@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 
 use crate::raknet::{
-    build_open_conn_req1, build_open_conn_req2, build_unconnected_ping, now_ms,
+    build_open_conn_req1, build_open_conn_req2, build_unconnected_ping,
+    build_unconnected_ping_typed, now_ms,
     parse_open_conn_reply1, parse_open_conn_reply2, parse_unconnected_pong, pong_info, ConnReply1,
     ConnReply2, McpeInfo, Pong,
 };
@@ -126,7 +127,8 @@ pub async fn ping_server(addr: SocketAddr, timeout: Duration) -> Result<Ping, St
     let sock = UdpSocket::bind(if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })
         .await
         .map_err(|e| format!("bind: {e}"))?;
-    let ping = build_unconnected_ping(now_ms(), client_guid());
+    let guid = client_guid();
+    let ping = build_unconnected_ping_typed(0x01, now_ms(), guid);
     let mut buf = [0u8; 2048];
     let deadline = Instant::now() + timeout;
 
@@ -183,6 +185,14 @@ pub async fn ping_server(addr: SocketAddr, timeout: Duration) -> Result<Ping, St
                     continue; // loop head builds the final diagnostic error
                 }
                 sends += 1;
+                // Alternate ping types across attempts: some proxies and
+                // bot-filtered servers answer0x02 (open connections) but
+                // drop0x01, or the other way around.
+                let ping = build_unconnected_ping_typed(
+                    if sends % 2 == 0 { 0x02 } else { 0x01 },
+                    now_ms(),
+                    guid,
+                );
                 if let Err(e) = sock.send_to(&ping, addr).await {
                     return Err(format!("send: {e}"));
                 }

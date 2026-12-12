@@ -24,7 +24,7 @@ pub const FAB_MIN_W: f32 = 150.0;
 /// FAB margins from the navigation bar and the screen edge (M316dp).
 pub const FAB_MARGIN: f32 = 16.0;
 /// Central panel inner margins (left, right, top, bottom).
-pub const CONTENT_MARGIN: (f32, f32, f32, f32) = (12.0, 12.0, 18.0, 4.0);
+pub const CONTENT_MARGIN: (f32, f32, f32, f32) = (18.0, 18.0, 16.0, 4.0);
 /// Fake status inset drawn at the top of the screen.
 pub const STATUS_HEIGHT: f32 = 26.0;
 /// Default `item_spacing.x` egui applies between nav cells.

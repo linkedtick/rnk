@@ -21,6 +21,8 @@ pub struct Scheme {
     pub on_primary_container: egui::Color32,
     pub secondary_container: egui::Color32,
     pub on_secondary_container: egui::Color32,
+    /// Module-row fill when collapsed (ProtoHax `inversePrimary`).
+    pub inverse_primary: egui::Color32,
     pub tertiary_container: egui::Color32,
     pub on_tertiary_container: egui::Color32,
     pub background: egui::Color32,
@@ -74,6 +76,7 @@ pub fn dark() -> Scheme {
         on_primary_container: palette::TEXT,
         secondary_container: palette::CARD_EDGE,
         on_secondary_container: palette::SECONDARY,
+        inverse_primary: lerp_color(palette::CARD_EDGE, palette::TEXT, 0.10),
         tertiary_container: palette::PURPLE,
         on_tertiary_container: palette::TEXT,
         background: palette::BACKGROUND,
@@ -99,6 +102,7 @@ pub fn light() -> Scheme {
         on_primary_container: rgb(0x21005D),
         secondary_container: rgb(0xE8DEF8),
         on_secondary_container: rgb(0x1D1B20),
+        inverse_primary: rgb(0xD0BCFF),
         tertiary_container: rgb(0xE8DEF8),
         on_tertiary_container: rgb(0x332D41),
         background: rgb(0xFEf7FF),
@@ -124,6 +128,7 @@ static SCHEME: Mutex<Scheme> = Mutex::new(Scheme {
     on_primary_container: rgb(0xF2EDF4),
     secondary_container: rgb(0x2F2833),
     on_secondary_container: rgb(0xC4BCC8),
+    inverse_primary: rgb(0x3E3745),
     tertiary_container: rgb(0x69397F),
     on_tertiary_container: rgb(0xF2EDF4),
     background: rgb(0x131016),
@@ -151,18 +156,21 @@ pub fn set_scheme(s: Scheme) {
 /// Applies the nibiru dark palette to egui visuals and stores the role map
 /// the screens paint with (mirrors `NibiruApp::update`'s `set_visuals`).
 pub fn apply_theme(ctx: &egui::Context, dark_theme: bool) {
-    let s = if dark_theme { dark() } else { light() };
+    // Material You first (Android 12+, wallpaper palette — the ProtoHax
+    // look), fixed nibiru/M3 palette as the fallback.
+    let s = crate::dynamic_theme::dynamic_scheme(dark_theme)
+        .unwrap_or_else(|| if dark_theme { dark() } else { light() });
     set_scheme(s);
 
     let mut visuals = if dark_theme {
         let mut v = egui::Visuals::dark();
-        v.panel_fill = palette::BACKGROUND;
-        v.window_fill = palette::CARD;
-        v.override_text_color = Some(palette::TEXT);
-        v.widgets.noninteractive.bg_fill = palette::CARD;
-        v.widgets.inactive.bg_fill = palette::CARD;
-        v.widgets.hovered.bg_fill = palette::PURPLE;
-        v.widgets.active.bg_fill = palette::PURPLE;
+        v.panel_fill = s.background;
+        v.window_fill = s.surface_container;
+        v.override_text_color = Some(s.on_surface);
+        v.widgets.noninteractive.bg_fill = s.surface_container;
+        v.widgets.inactive.bg_fill = s.surface_container;
+        v.widgets.hovered.bg_fill = s.primary;
+        v.widgets.active.bg_fill = s.primary;
         v.popup_shadow = egui::epaint::Shadow::NONE;
         v.window_shadow = egui::epaint::Shadow::NONE;
         v
@@ -195,12 +203,28 @@ pub fn apply_theme(ctx: &egui::Context, dark_theme: bool) {
 /// padding, full available width (the central panel provides the12dp gutter).
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
     ui.add_space(10.0);
-    // Material3 `Card`: flat,12dp corners, tonal fill — the ProtoHax look.
-    egui::Frame::none()
+    // Material3 `Card`: flat,12dp corners, tonal fill — the ProtoHax look
+    // (outer padding 18,10 → this frame's10 before +10 after = the20dp
+    // inter-card gap their `padding(18.dp, 10.dp)` produces).
+    let out = egui::Frame::none()
         .fill(scheme().surface_container)
         .rounding(12.0)
         .inner_margin(egui::Margin::same(15.0))
-        .show(ui, add)
+        .show(ui, add);
+    ui.add_space(10.0);
+    out
+}
+
+/// Readable text color for a given fill — the Modules menu rows flip
+/// between `inversePrimary` and `primary`, so the label must adapt.
+pub fn contrast_text(fill: egui::Color32) -> egui::Color32 {
+    let lum =
+        0.2126 * fill.r() as f32 + 0.7152 * fill.g() as f32 + 0.0722 * fill.b() as f32;
+    if lum > 140.0 {
+        rgb(0x1D1B20)
+    } else {
+        palette::TEXT
+    }
 }
 
 /// Multiplies a color's alpha (premultiplied-safe) — used for fade-ins.

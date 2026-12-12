@@ -47,6 +47,26 @@ pub struct Settings {
     pub last_port: u16,
     #[serde(default)]
     pub last_local: u16,
+    /// Modules (ProtoHax-style menu) — each one drives a real code path.
+    /// Auto-open Minecraft when the relay starts.
+    #[serde(default = "default_true")]
+    pub auto_launch: bool,
+    /// Hold a partial wake lock while the relay runs.
+    #[serde(default = "default_true")]
+    pub wake_lock: bool,
+    /// Hold the Wi-Fi multicast lock (Android drops multicast without it).
+    #[serde(default = "default_true")]
+    pub multicast_lock: bool,
+    /// Answer LAN discovery pings on :19132 (Friends → LAN Games).
+    #[serde(default = "default_true")]
+    pub lan_advertise: bool,
+    /// Log every answered LAN ping with its source address.
+    #[serde(default)]
+    pub ping_log: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -60,6 +80,11 @@ impl Default for Settings {
             last_host: String::new(),
             last_port: 0,
             last_local: 0,
+            auto_launch: true,
+            wake_lock: true,
+            multicast_lock: true,
+            lan_advertise: true,
+            ping_log: false,
         }
     }
 }
