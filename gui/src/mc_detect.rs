@@ -362,6 +362,83 @@ pub fn acquire_multicast_lock() -> Result<(), String> {
     })
 }
 
+// ------------------------------------------------------------- wake lock
+
+thread_local! {
+    /// Partial wake lock held while the relay runs, so the CPU keeps
+    /// processing LAN pings while Minecraft is in the foreground and
+    /// our app is backgrounded.
+    static WAKE_LOCK: std::cell::RefCell<Option<jni::objects::GlobalRef>> =
+        std::cell::RefCell::new(None);
+}
+
+/// Acquires a partial CPU wake lock for the relay session (non-fatal).
+pub fn acquire_wake_lock() -> Result<(), String> {
+    if WAKE_LOCK.with(|l| l.borrow().is_some()) {
+        return Ok(());
+    }
+    with_activity(|env, activity| {
+        let svc = env
+            .new_string("power")
+            .map_err(|e| format!("string: {e}"))?;
+        let svc_obj: jni::objects::JObject = svc.into();
+        let pm = env
+            .call_method(
+                activity,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[jni::objects::JValue::Object(&svc_obj)],
+            )
+            .map_err(|_| describe(env, "getSystemService(power)"))?
+            .l()
+            .map_err(|_| "PowerManager unavailable".to_string())?;
+        if pm.is_null() {
+            return Err("PowerManager unavailable".into());
+        }
+        let tag = env
+            .new_string("BedrockRelay:relay")
+            .map_err(|e| format!("string: {e}"))?;
+        let tag_obj: jni::objects::JObject = tag.into();
+        // PowerManager.PARTIAL_WAKE_LOCK = 0x1.
+        let lock = env
+            .call_method(
+                &pm,
+                "createWakeLock",
+                "(ILjava/lang/String;)Landroid/os/PowerManager$WakeLock;",
+                &[
+                    jni::objects::JValue::Int(0x1),
+                    jni::objects::JValue::Object(&tag_obj),
+                ],
+            )
+            .map_err(|_| describe(env, "PowerManager.createWakeLock"))?
+            .l()
+            .map_err(|_| "createWakeLock returned null".to_string())?;
+        if lock.is_null() {
+            return Err("createWakeLock returned null".into());
+        }
+        env.call_method(&lock, "acquire", "()V", &[])
+            .map_err(|_| describe(env, "WakeLock.acquire"))?;
+        let global = env
+            .new_global_ref(&lock)
+            .map_err(|e| format!("global ref: {e}"))?;
+        WAKE_LOCK.with(|l| *l.borrow_mut() = Some(global));
+        relay_engine::log_info!("mc_detect", "partial wake lock held while relay runs");
+        Ok(())
+    })
+}
+
+/// Releases the wake lock (no-op when not held).
+pub fn release_wake_lock() {
+    let Some(lock) = WAKE_LOCK.with(|l| l.borrow_mut().take()) else {
+        return;
+    };
+    let _ = with_activity(move |env, _activity| {
+        env.call_method(&lock, "release", "()V", &[])
+            .map_err(|_| describe(env, "WakeLock.release"))?;
+        Ok(())
+    });
+}
+
 /// Releases the multicast lock (no-op when not held).
 pub fn release_multicast_lock() {
     MULTICAST_LOCK_HELD.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -398,5 +475,7 @@ mod tests {
         assert!(launch_minecraft().is_err());
         assert!(acquire_multicast_lock().is_err());
         release_multicast_lock(); // no-op, must not panic
+        assert!(acquire_wake_lock().is_err());
+        release_wake_lock(); // no-op, must not panic
     }
 }

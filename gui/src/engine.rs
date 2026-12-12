@@ -53,15 +53,23 @@ impl EngineHandle {
                             if let Err(e) = crate::mc_detect::acquire_multicast_lock() {
                                 relay_engine::log_warn!("gui", "multicast lock: {e}");
                             }
+                            // Keep the CPU awake: the relay answers LAN
+                            // pings while Minecraft is foregrounded and
+                            // this app is backgrounded.
+                            if let Err(e) = crate::mc_detect::acquire_wake_lock() {
+                                relay_engine::log_warn!("gui", "wake lock: {e}");
+                            }
                             let result = engine().start(&host, port, local_port);
                             if result.is_err() {
                                 crate::mc_detect::release_multicast_lock();
+                                crate::mc_detect::release_wake_lock();
                             }
                             OpDone::Start(result)
                         }
                         Op::Stop => {
                             let result = engine().stop();
                             crate::mc_detect::release_multicast_lock();
+                            crate::mc_detect::release_wake_lock();
                             OpDone::Stop(result)
                         }
                         Op::Ping { host, port } => OpDone::Ping(relay_engine::engine::ping(
