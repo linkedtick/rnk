@@ -118,35 +118,76 @@ pub struct Ping {
 }
 
 /// Single-server ping: real RakNet unconnected ping with a hard timeout.
+///
+/// Tolerant by design: unrelated datagrams and malformed pongs never abort
+/// the probe — they are recorded so the final error says exactly what was
+/// seen (a silent "no reply" is useless for diagnosing connectivity).
 pub async fn ping_server(addr: SocketAddr, timeout: Duration) -> Result<Ping, String> {
-    let sock = UdpSocket::bind("0.0.0.0:0")
+    let sock = UdpSocket::bind(if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })
         .await
         .map_err(|e| format!("bind: {e}"))?;
     let ping = build_unconnected_ping(now_ms(), client_guid());
     let mut buf = [0u8; 2048];
     let deadline = Instant::now() + timeout;
-    let mut attempts = 0;
+
+    sock.send_to(&ping, addr)
+        .await
+        .map_err(|e| format!("send: {e}"))?;
+    let mut sent = Instant::now();
+    let mut sends = 1u32;
+    let mut other: Option<(usize, u8)> = None; // (len, first byte) of foreign traffic
+    let mut parse_err: Option<String> = None;
+
     loop {
-        let sent = Instant::now();
-        sock.send_to(&ping, addr).await.map_err(|e| format!("send: {e}"))?;
-        attempts += 1;
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() || attempts > 3 {
-            return Err(format!("no reply from {addr}"));
+        if remaining.is_zero() {
+            let detail = if let Some(err) = parse_err {
+                err
+            } else if let Some((len, b)) = other {
+                format!("got a {len}-byte datagram instead (first byte 0x{b:02x})")
+            } else {
+                "no reply — the packet may be blocked by the network".to_string()
+            };
+            return Err(format!("no pong from {addr}: {detail}"));
         }
-        match tokio::time::timeout(remaining.div_f64(3.0).max(Duration::from_millis(200)), sock.recv_from(&mut buf)).await
-        {
+        let window = remaining.div_f64(3.0).max(Duration::from_millis(250)).min(remaining);
+        match tokio::time::timeout(window, sock.recv_from(&mut buf)).await {
             Ok(Ok((n, _from))) => {
                 let payload = &buf[..n];
                 if payload.first() != Some(&crate::raknet::UNCONNECTED_PONG) {
+                    // Foreign traffic: remember it, keep waiting for a pong.
+                    other = Some((n, payload.first().copied().unwrap_or(0)));
                     continue;
                 }
-                let pong = parse_unconnected_pong(payload)?;
-                let rtt_ms = sent.elapsed().as_millis() as u64;
-                return Ok(Ping { rtt_ms, pong, info: pong_info(payload) });
+                match parse_unconnected_pong(payload) {
+                    Ok(pong) => {
+                        let rtt_ms = sent.elapsed().as_millis() as u64;
+                        return Ok(Ping {
+                            rtt_ms,
+                            pong,
+                            info: pong_info(payload),
+                        });
+                    }
+                    Err(e) => {
+                        // Malformed pong: record it and keep listening — a
+                        // later valid reply still wins.
+                        parse_err = Some(format!("malformed pong ({e})"));
+                        continue;
+                    }
+                }
             }
             Ok(Err(e)) => return Err(format!("recv: {e}")),
-            Err(_) => continue,
+            Err(_) => {
+                // Receive window elapsed: resend while the budget lasts.
+                if sends >= 3 {
+                    continue; // loop head builds the final diagnostic error
+                }
+                sends += 1;
+                if let Err(e) = sock.send_to(&ping, addr).await {
+                    return Err(format!("send: {e}"));
+                }
+                sent = Instant::now();
+            }
         }
     }
 }
@@ -249,6 +290,37 @@ mod tests {
         let info = ping.info.expect("motd");
         assert_eq!(info.name, "LAN Test");
         assert!(ping.rtt_ms < 800, "rtt must be measured, got {}", ping.rtt_ms);
+    }
+
+    /// Real-internet probe (env-gated so CI stays deterministic): pings
+    /// public Bedrock servers and asserts a *parsed* MOTD comes back —
+    /// this is the end-to-end proof that pings reach and parse real
+    /// servers. Enable with `MC_NET_REAL_PROBE=1`.
+    #[tokio::test]
+    async fn real_server_probe() {
+        if std::env::var("MC_NET_REAL_PROBE").ok().as_deref() != Some("1") {
+            eprintln!("real_server_probe: skipped (set MC_NET_REAL_PROBE=1)");
+            return;
+        }
+        for host in ["play.cubecraft.net", "play.hivebedrock.network"] {
+            let addr = tokio::net::lookup_host((host, 19132u16))
+                .await
+                .ok()
+                .and_then(|mut it| it.next())
+                .unwrap_or_else(|| panic!("{host}: DNS resolution failed"));
+            let ping = ping_server(addr, Duration::from_secs(5))
+                .await
+                .unwrap_or_else(|e| panic!("{host}: {e}"));
+            let info = ping
+                .info
+                .as_ref()
+                .unwrap_or_else(|| panic!("{host}: pong without MCPE MOTD"));
+            eprintln!(
+                "{host}: {} ms — {} ({}/{}) protocol {}",
+                ping.rtt_ms, info.name, info.players, info.max_players, info.protocol
+            );
+            assert!(!info.name.is_empty(), "{host}: empty MOTD name");
+        }
     }
 
     #[tokio::test]

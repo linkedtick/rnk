@@ -96,6 +96,12 @@ jobs:
           }
           echo "::notice::gui_layout screen-size tests passed"
 
+      - name: Real-server ping probe (public Bedrock servers, tolerant)
+        continue-on-error: true
+        run: |
+          (cd mc_net && MC_NET_REAL_PROBE=1 cargo test real_server_probe -- --nocapture) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/real-probe.log || true
+          echo "::notice::real-server probe finished (tolerant step)"
+
       - name: Microsoft device-code live probe (notice)
         run: |
           (cd mc_auth && cargo test probe -- --nocapture) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/probe.log || true

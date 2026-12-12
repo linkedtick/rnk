@@ -151,7 +151,7 @@ impl RelayApp {
                         9.0,
                         egui::Stroke::new(0.7, theme::with_alpha(s.outline_variant, a)),
                     );
-                    for (i, label) in ["Servers", "About Nibiru"].iter().enumerate() {
+                    for (i, label) in ["Logs", "About Nibiru"].iter().enumerate() {
                         let row = egui::Rect::from_min_size(
                             egui::pos2(
                                 rect.left() + 8.0,
@@ -192,7 +192,9 @@ impl RelayApp {
                         );
                         if r.clicked() {
                             if i == 0 {
-                                self.tab = Tab::Servers;
+                                // Logs lives in the ⋮ menu — the nav row is
+                                // ProtoHax's four destinations.
+                                self.tab = Tab::Logs;
                             } else {
                                 self.about_open = true;
                             }
@@ -213,7 +215,7 @@ impl RelayApp {
                 );
             }
             Tab::Servers => {
-                self.screen_title(ui, "Servers");
+                self.screen_title(ui, "Configs");
                 self.servers.ui(
                     ui,
                     &mut self.store,
@@ -265,9 +267,11 @@ impl RelayApp {
                 },
             ))
             .show(ctx, |ui| {
+                // Material3 bottom navigation, ProtoHax destinations:
+                // selected item = pill + icon + label, others icon only.
                 let tabs = [
                     (Tab::Dashboard, "Dashboard"),
-                    (Tab::Logs, "Logs"),
+                    (Tab::Servers, "Configs"),
                     (Tab::Accounts, "Accounts"),
                     (Tab::Settings, "Settings"),
                 ];
@@ -277,12 +281,13 @@ impl RelayApp {
                         / 4.0;
                     let spacing = ui.spacing().item_spacing.x;
                     let start_x = ui.cursor().left();
-                    let pill_y = ui.cursor().top() + 16.0;
+                    let cell_top = ui.cursor().top();
+                    // M3 geometry inside the80dp bar: indicator/icon centre
+                    // at28dp, selected label centre at56dp.
+                    let icon_cy = cell_top + 28.0;
+                    let label_cy = cell_top + 56.0;
                     let ctx = ui.ctx().clone();
 
-                    // Premium motion: the pill *slides* between cells and
-                    // fades out when no tab in this row is selected
-                    // (Servers lives in the overflow menu).
                     let selected_idx = tabs.iter().position(|(t, _)| *t == self.tab);
                     let vis = ctx.animate_value_with_time(
                         ui.id().with("nav_pill_vis"),
@@ -300,18 +305,12 @@ impl RelayApp {
                                 0.18,
                             );
                             let pill = egui::Rect::from_center_size(
-                                egui::pos2(cx, pill_y),
+                                egui::pos2(cx, icon_cy),
                                 egui::vec2(gui_layout::PILL_W, gui_layout::PILL_H),
-                            );
-                            let rounding = egui::Rounding::same(20.0);
-                            ui.painter().rect_filled(
-                                pill.translate(egui::vec2(0.0, 2.0)),
-                                rounding,
-                                theme::with_alpha(theme::palette::PURPLE, 0.35 * vis),
                             );
                             ui.painter().rect_filled(
                                 pill,
-                                rounding,
+                                egui::Rounding::same(16.0),
                                 theme::with_alpha(theme::palette::PURPLE, vis),
                             );
                         }
@@ -319,7 +318,7 @@ impl RelayApp {
 
                     for (i, (tab, label)) in tabs.iter().enumerate() {
                         let (item_rect, response) = ui.allocate_exact_size(
-                            egui::vec2(item_width, 78.0),
+                            egui::vec2(item_width, ui.available_height()),
                             egui::Sense::click(),
                         );
                         let selected = self.tab == *tab;
@@ -332,17 +331,20 @@ impl RelayApp {
                         let color =
                             theme::lerp_color(theme::palette::SECONDARY, theme::palette::TEXT, t);
                         let icon_rect = egui::Rect::from_center_size(
-                            egui::pos2(item_rect.center().x, item_rect.top() + 16.0),
-                            egui::vec2(28.0, 28.0),
+                            egui::pos2(item_rect.center().x, icon_cy),
+                            egui::vec2(24.0, 24.0),
                         );
                         theme::paint_tab_icon(ui.painter(), *tab, icon_rect, color, selected);
-                        ui.painter().text(
-                            egui::pos2(item_rect.center().x, item_rect.top() + 44.0),
-                            egui::Align2::CENTER_CENTER,
-                            label,
-                            egui::FontId::proportional(11.5),
-                            color,
-                        );
+                        // M3: the label belongs to the selected item only.
+                        if t > 0.01 {
+                            ui.painter().text(
+                                egui::pos2(item_rect.center().x, label_cy),
+                                egui::Align2::CENTER_CENTER,
+                                label,
+                                egui::FontId::proportional(11.5),
+                                theme::with_alpha(color, t),
+                            );
+                        }
                         if response.clicked() {
                             self.tab = *tab;
                             self.overflow_open = false;
@@ -353,100 +355,84 @@ impl RelayApp {
             });
     }
 
-    /// Nibiru Connect strip: its own panel directly above the navigation,
-    /// button aligned bottom-right, wired to the real connect workflow.
-    fn connect_strip(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("connect_action")
-            .exact_height(gui_layout::STRIP_HEIGHT)
-            .frame(egui::Frame::none().fill(theme::palette::BACKGROUND).inner_margin(
-                egui::Margin {
-                    left: gui_layout::STRIP_MARGIN.0,
-                    right: gui_layout::STRIP_MARGIN.1,
-                    top: gui_layout::STRIP_MARGIN.2,
-                    bottom: gui_layout::STRIP_MARGIN.3,
-                },
-            ))
+    /// Extended Floating Action Button (ProtoHax): "Connect" /
+    /// "Disconnect" at the bottom-end, floating above the navigation bar.
+    fn connect_fab(&mut self, ctx: &egui::Context) {
+        let screen = ctx.screen_rect();
+        let nav_top = screen.bottom() - gui_layout::NAV_HEIGHT;
+        let status = self.engine.status();
+        let running = status.state == relay_engine::engine::EngineState::Running;
+        let (label, busy) = if self.dash.busy {
+            (if running { "Stopping…" } else { "Connecting…" }, true)
+        } else if running {
+            ("Disconnect", false)
+        } else {
+            ("Connect", false)
+        };
+        let galley = ctx.fonts(|f| {
+            f.layout_no_wrap(
+                label.to_string(),
+                egui::FontId::proportional(14.0),
+                theme::palette::TEXT,
+            )
+        });
+        // M3 extended FAB:16dp padding,24dp icon,8dp gap, label, min width.
+        let w = (16.0 + 24.0 + 8.0 + galley.size().x + 16.0).max(gui_layout::FAB_MIN_W);
+        let h = gui_layout::FAB_H;
+        let pos = egui::pos2(
+            screen.right() - gui_layout::FAB_MARGIN - w,
+            nav_top - gui_layout::FAB_MARGIN - h,
+        );
+        egui::Area::new(egui::Id::new("connect_fab"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
             .show(ctx, |ui| {
-                let status = self.engine.status();
-                let running =
-                    status.state == relay_engine::engine::EngineState::Running;
-                let text = if self.dash.busy {
-                    if running { "Stopping…" } else { "Connecting…" }
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+                let painter = ui.painter();
+                let base = if busy {
+                    theme::palette::CARD
                 } else if running {
-                    "Disconnect"
+                    theme::palette::RUNNING
                 } else {
-                    "Connect"
+                    theme::scheme().primary_container
                 };
-                // Wrap-content width (nibiru minimum105, grows for longer
-                // labels).
-                let galley = ui.ctx().fonts(|f| {
-                    f.layout_no_wrap(
-                        text.to_string(),
-                        egui::FontId::proportional(14.0),
-                        theme::palette::TEXT,
-                    )
-                });
-                let button_w = (46.0 + galley.size().x + 12.0).max(gui_layout::BUTTON_MIN_W);
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (rect, response) = ui.allocate_exact_size(
-                        egui::vec2(button_w, gui_layout::BUTTON_H),
-                        egui::Sense::click(),
-                    );
-                    let painter = ui.painter();
-                    // Soft elevation under the button (Material depth cue).
-                    painter.rect_filled(
-                        egui::Rect::from_min_size(
-                            rect.min + egui::vec2(0.0, 3.0),
-                            rect.size(),
-                        ),
-                        egui::Rounding::same(17.0),
-                        egui::Color32::from_rgba_premultiplied(0, 0, 0, 60),
-                    );
-                    let hovered = response.hovered() && !self.dash.busy;
-                    let fill = if hovered {
-                        egui::Color32::from_rgb(
-                            (theme::palette::PURPLE.r() as u16 + 16).min(255) as u8,
-                            (theme::palette::PURPLE.g() as u16 + 16).min(255) as u8,
-                            (theme::palette::PURPLE.b() as u16 + 16).min(255) as u8,
-                        )
+                let fill = if response.hovered() && !busy {
+                    theme::lerp_color(base, theme::palette::TEXT, 0.08)
+                } else {
+                    base
+                };
+                painter.rect_filled(rect, egui::Rounding::same(16.0), fill);
+                let icon_rect = egui::Rect::from_min_size(
+                    egui::pos2(rect.left() + 16.0, rect.center().y - 12.0),
+                    egui::vec2(24.0, 24.0),
+                );
+                if busy {
+                    let t = ui.input(|i| i.time) as f32;
+                    theme::spinner(painter, icon_rect, theme::palette::TEXT, t * 6.0);
+                } else {
+                    theme::link_icon(painter, icon_rect, theme::palette::TEXT);
+                }
+                painter.text(
+                    egui::pos2(rect.left() + 48.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    label,
+                    egui::FontId::proportional(14.0),
+                    theme::palette::TEXT,
+                );
+                if response.clicked() && !self.dash.busy {
+                    if running {
+                        self.dash.submit_stop(&self.engine);
                     } else {
-                        theme::palette::PURPLE
-                    };
-                    painter.rect_filled(rect, egui::Rounding::same(17.0), fill);
-
-                    let icon_rect = egui::Rect::from_min_size(
-                        egui::pos2(rect.left() + 15.0, rect.top() + 10.0),
-                        egui::vec2(26.0, 24.0),
-                    );
-                    if self.dash.busy {
-                        let t = ui.input(|i| i.time) as f32;
-                        theme::spinner(painter, icon_rect, theme::palette::TEXT, t * 6.0);
-                    } else {
-                        theme::link_icon(painter, icon_rect, theme::palette::TEXT);
+                        self.dash.try_connect(
+                            &self.engine,
+                            &mut self.store,
+                            &self.auth,
+                            self.mc_version.as_deref(),
+                        );
                     }
-                    painter.text(
-                        egui::pos2(rect.left() + 46.0, rect.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        text,
-                        egui::FontId::proportional(14.0),
-                        theme::palette::TEXT,
-                    );
-
-                    if response.clicked() && !self.dash.busy {
-                        if running {
-                            self.dash.submit_stop(&self.engine);
-                        } else {
-                            self.dash.try_connect(
-                                &self.engine,
-                                &mut self.store,
-                                &self.auth,
-                                self.mc_version.as_deref(),
-                            );
-                        }
-                    }
-                    response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                });
+                }
+                response.on_hover_cursor(egui::CursorIcon::PointingHand);
             });
     }
 }
@@ -511,10 +497,9 @@ impl eframe::App for RelayApp {
                 .show(ctx, |_ui| {});
         }
 
-        // Bottom stack in nibiru order: navigation first (flush to the
-        // screen bottom), then the Connect strip directly above it.
+        // Material3 shell: navigation bar flush to the bottom, content
+        // above it, and the Connect FAB floating over the content.
         self.bottom_navigation(ctx);
-        self.connect_strip(ctx);
 
         egui::CentralPanel::default()
             .frame(
@@ -528,6 +513,8 @@ impl eframe::App for RelayApp {
                     }),
             )
             .show(ctx, |ui| self.central_ui(ui));
+
+        self.connect_fab(ctx);
 
         if self.about_open {
             let mut open = self.about_open;
@@ -566,6 +553,30 @@ impl eframe::App for RelayApp {
             self.about_open = open;
         }
 
+        // Modal: connect failures are impossible to miss — the reported
+        // bug was a Connect button that "does nothing".
+        if let Some(err) = self.dash.error_dialog.clone() {
+            let mut open = true;
+            let mut acknowledged = false;
+            egui::Window::new("Can't connect")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.label(egui::RichText::new(err).size(14.0));
+                    ui.add_space(10.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::tonal_button(ui, "OK").clicked() {
+                            acknowledged = true;
+                        }
+                    });
+                });
+            if !open || acknowledged {
+                self.dash.error_dialog = None;
+            }
+        }
+
         // Repaint cadence: engine poll interval (bounded), or faster while
         // workers are visibly active.
         let mut repaint = self.store.settings.poll_interval_ms.max(250) as u64;
@@ -574,6 +585,7 @@ impl eframe::App for RelayApp {
             || self.auth.op_busy
             || self.dash.busy
             || self.overflow_open
+            || self.dash.error_dialog.is_some()
         {
             repaint = repaint.min(300);
         }

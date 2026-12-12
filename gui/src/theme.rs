@@ -60,6 +60,8 @@ pub mod palette {
     pub const SECONDARY: egui::Color32 = rgb(0xC4BCC8);
     /// Warning / sign-in pink.
     pub const WARNING: egui::Color32 = rgb(0xE177BE);
+    /// "Connected" state container (M3 tertiaryContainer role) for the FAB.
+    pub const RUNNING: egui::Color32 = rgb(0x2E5D43);
     /// Dark stroke used inside the warning glyph.
     pub const ICON_DARK: egui::Color32 = rgb(0x372334);
 }
@@ -193,18 +195,11 @@ pub fn apply_theme(ctx: &egui::Context, dark_theme: bool) {
 /// padding, full available width (the central panel provides the12dp gutter).
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
     ui.add_space(10.0);
+    // Material3 `Card`: flat,12dp corners, tonal fill — the ProtoHax look.
     egui::Frame::none()
         .fill(scheme().surface_container)
-        .stroke(egui::Stroke::new(0.7, scheme().outline_variant))
-        .rounding(17.0)
-        .inner_margin(egui::Margin::same(16.0))
-        // Soft Material elevation — the premium depth cue.
-        .shadow(egui::Shadow {
-            offset: egui::vec2(0.0, 2.0),
-            blur: 10.0,
-            spread: 0.0,
-            color: egui::Color32::from_black_alpha(45),
-        })
+        .rounding(12.0)
+        .inner_margin(egui::Margin::same(15.0))
         .show(ui, add)
 }
 

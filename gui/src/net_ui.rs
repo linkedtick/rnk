@@ -51,10 +51,17 @@ impl NetUi {
         let (tx, rx) = mpsc::channel();
         self.scan_rx = Some(rx);
         self.rt.spawn(async move {
+            let started = std::time::Instant::now();
             let mut found = mc_net::scan_lan(Duration::from_millis(2500)).await;
             // Never list our own relay advertisement — joining it would
             // point the relay at itself.
             found.retain(|s| s.info.name != relay_engine::protocol::RELAY_MOTD_NAME);
+            relay_engine::log_info!(
+                "net",
+                "LAN scan done in {} ms: {} server(s) replied",
+                started.elapsed().as_millis(),
+                found.len()
+            );
             let _ = tx.send(found);
         });
     }
@@ -70,6 +77,7 @@ impl NetUi {
                 .ok()
                 .and_then(|mut it| it.next());
             let Some(addr) = addr else {
+                relay_engine::log_warn!("net", "ping: cannot resolve {host}:{port}");
                 let _ = tx.send((
                     key,
                     PingResult {
@@ -79,7 +87,8 @@ impl NetUi {
                 ));
                 return;
             };
-            let result = match mc_net::ping_server(addr, Duration::from_millis(2000)).await {
+            relay_engine::log_info!("net", "ping → {addr} (RakNet unconnected ping)");
+            let result = match mc_net::ping_server(addr, Duration::from_millis(2500)).await {
                 Ok(ping) => {
                     let text = match &ping.info {
                         Some(i) if !i.name.is_empty() => format!(
@@ -89,9 +98,13 @@ impl NetUi {
                         Some(i) => format!("{} ms — {} players online", ping.rtt_ms, i.players),
                         None => format!("{} ms — pong", ping.rtt_ms),
                     };
+                    relay_engine::log_info!("net", "ping {addr} ok: {text}");
                     PingResult { ok: true, text }
                 }
-                Err(e) => PingResult { ok: false, text: e },
+                Err(e) => {
+                    relay_engine::log_warn!("net", "ping {addr} failed: {e}");
+                    PingResult { ok: false, text: e }
+                }
             };
             let _ = tx.send((key, result));
         });

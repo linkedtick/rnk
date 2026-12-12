@@ -1,7 +1,7 @@
 //! Dashboard content — the nibiru reference cards: Microsoft account
 //! warning (or signed-in status) and the Detected Application card with the
 //! dynamically detected Minecraft version, plus inline connection status.
-//! The Connect button itself lives in the shell's bottom strip.
+//! The Connect action lives in the shell's floating FAB.
 
 use super::Tab;
 use crate::auth_ui::AuthUi;
@@ -21,9 +21,19 @@ pub struct DashState {
     pub busy: bool,
     /// Last connection error, shown inline on the Dashboard.
     pub error: String,
+    /// The same error as a modal dialog — a Connect button that silently
+    /// does nothing was the reported bug.
+    pub error_dialog: Option<String>,
 }
 
 impl DashState {
+    /// Record a connection failure: inline status + blocking dialog.
+    fn fail(&mut self, msg: impl Into<String>) {
+        let msg = msg.into();
+        self.error = msg.clone();
+        self.error_dialog = Some(msg);
+    }
+
     pub fn load_target(&mut self, host: String, port: u16, local_port: u16) {
         self.load_host = host;
         self.load_port = port.to_string();
@@ -45,9 +55,9 @@ impl DashState {
                     }
                 }
             }
-            OpDone::Start(Err(e)) => self.error = e,
+            OpDone::Start(Err(e)) => self.fail(e),
             OpDone::Stop(Ok(())) => self.error.clear(),
-            OpDone::Stop(Err(e)) => self.error = e,
+            OpDone::Stop(Err(e)) => self.fail(e),
             OpDone::Ping(Ok(PingOutcome { rtt_ms, motd, server_version })) => {
                 let _ = (rtt_ms, motd, server_version);
             }
@@ -95,29 +105,30 @@ impl DashState {
 
         //1. Microsoft authentication.
         if auth.current().is_none() {
-            self.error = "Sign in to a Microsoft account first.".into();
+            self.fail("Sign in to a Microsoft account first — Accounts tab.");
             return;
         }
 
         //2. Minecraft installed (dynamic PackageManager check).
         let installed = mc_version.map(str::trim).filter(|v| !v.is_empty());
         let Some(installed) = installed else {
-            self.error = "Minecraft is not installed.".into();
+            self.fail("Minecraft is not installed.");
             return;
         };
 
-        //3. Installed version supported?
+        //3. Version note — the relay is a pure UDP forwarder and works
+        // with whatever version is installed; never refuse to connect.
         let recommended = mc_auth::CLIENT_VERSION;
         if installed != recommended {
-            self.error = format!(
-                "Minecraft v{installed} is not supported (requires v{recommended})."
+            relay_engine::log_warn!(
+                "gui",
+                "Minecraft v{installed} differs from the recommended v{recommended}; forwarding anyway"
             );
-            return;
         }
 
         //4. A server to join.
         let Some((host, port, local)) = self.resolved_target(store) else {
-            self.error = "No server configured — add one from Servers (⋮ menu).".into();
+            self.fail("No server configured yet — open Configs and add one.");
             return;
         };
 
@@ -138,7 +149,7 @@ impl DashState {
             local_port: local,
         }) {
             self.busy = false;
-            self.error = "Engine busy — try again.".into();
+            self.fail("Engine busy — try again.");
         }
     }
 
@@ -150,7 +161,7 @@ impl DashState {
         self.error.clear();
         if !engine.submit(Op::Stop) {
             self.busy = false;
-            self.error = "Engine busy — try again.".into();
+            self.fail("Engine busy — try again.");
         }
     }
 
