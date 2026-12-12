@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive icon foreground (108dp canvas, mark inside the 66dp safe zone). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="2.1"
+        android:scaleY="2.1"
+        android:pivotX="54"
+        android:pivotY="54">
+        <path
+            android:pathData="M45.4,45.2a8.6,8.6 0 0 1 10.2,0"
+            android:strokeColor="@color/accent_blue"
+            android:strokeLineCap="round"
+            android:strokeWidth="2.6"
+            android:fillColor="@android:color/transparent" />
+        <path
+            android:pathData="M48.4,49.4a4.6,4.6 0 0 1 4.2,0"
+            android:strokeColor="@color/accent_blue"
+            android:strokeLineCap="round"
+            android:strokeWidth="2.6"
+            android:fillColor="@android:color/transparent" />
+        <path
+            android:fillColor="@color/text_primary"
+            android:pathData="M54,52.6L65,58.9 54,65.2 43,58.9z" />
+        <path
+            android:fillAlpha="0.7"
+            android:fillColor="@color/text_primary"
+            android:pathData="M43,58.9L54,65.2 54,74.8 43,68.5z" />
+        <path
+            android:fillAlpha="0.45"
+            android:fillColor="@color/text_primary"
+            android:pathData="M65,58.9L65,68.5 54,74.8 54,65.2z" />
+    </group>
+</vector>

@@ -1,0 +1,30 @@
+[package]
+name = "relay_engine"
+version = "0.1.0"
+edition = "2021"
+description = "Native UDP relay engine for the Bedrock Relay Client (Minecraft 1.26.66, protocol 2225)"
+license = "MIT"
+
+[lib]
+# Plain rlib: the GUI links the engine in-process. A cdylib would ship a
+# second, unused .so per ABI (the legacy JNI bridge is compiled in but
+# never loaded by the NativeActivity app).
+crate-type = ["rlib"]
+
+[dependencies]
+jni = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# NetherNet LAN discovery (UDP 7551): AES-256-ECB + HMAC-SHA256 wire format.
+aes = "0.8"
+hmac = "0.12"
+sha2 = "0.10"
+# SO_REUSEADDR/SO_REUSEPORT so the responder can share UDP 7551 with
+# Minecraft itself (the game holds that port while it runs).
+socket2 = { version = "0.5", features = ["all"] } # "all" gates set_reuse_port
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

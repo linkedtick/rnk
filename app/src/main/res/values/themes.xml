@@ -1,0 +1,240 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- ===== App theme: Material 3, dark-only branding ===== -->
+    <style name="Theme.BedrockRelay" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/accent_blue</item>
+        <item name="colorOnPrimary">@color/text_on_accent</item>
+        <item name="colorPrimaryContainer">@color/accent_blue_surface</item>
+        <item name="colorOnPrimaryContainer">@color/accent_blue</item>
+        <item name="colorSecondary">@color/accent_blue</item>
+        <item name="colorOnSecondary">@color/text_on_accent</item>
+        <item name="colorSecondaryContainer">@color/accent_blue_surface</item>
+        <item name="colorOnSecondaryContainer">@color/accent_blue</item>
+        <item name="colorTertiary">@color/status_success</item>
+        <item name="colorOnTertiary">@color/black</item>
+
+        <item name="android:colorBackground">@color/background</item>
+        <item name="colorSurface">@color/surface</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorSurfaceVariant">@color/surface_variant</item>
+        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
+        <item name="colorSurfaceContainer">@color/surface</item>
+        <item name="colorSurfaceContainerLow">@color/background_deep</item>
+        <item name="colorSurfaceContainerHigh">@color/surface_variant</item>
+        <item name="colorOutline">@color/outline_soft</item>
+        <item name="colorOutlineVariant">@color/card_stroke</item>
+        <item name="colorError">@color/status_error</item>
+        <item name="colorOnError">@color/black</item>
+        <item name="colorErrorContainer">@color/status_error_surface</item>
+        <item name="colorOnErrorContainer">@color/status_error</item>
+        <item name="colorSurfaceInverse">@color/text_primary</item>
+        <item name="colorOnSurfaceInverse">@color/background</item>
+
+        <item name="android:statusBarColor">@color/background</item>
+        <item name="android:navigationBarColor">@color/nav_bar</item>
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="android:textColorTertiary">@color/text_tertiary</item>
+        <item name="android:textColorHint">@color/text_tertiary</item>
+
+        <item name="shapeAppearanceSmallComponent">@style/ShapeAppearance.BedrockRelay.Small</item>
+        <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.BedrockRelay.Medium</item>
+        <item name="shapeAppearanceLargeComponent">@style/ShapeAppearance.BedrockRelay.Large</item>
+
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.BedrockRelay.AlertDialog</item>
+        <item name="bottomNavigationStyle">@style/Widget.BedrockRelay.BottomNavigation</item>
+        <item name="textInputStyle">@style/Widget.BedrockRelay.TextInput</item>
+        <item name="android:windowActivityTransitions">true</item>
+    </style>
+
+    <!-- ===== Shapes ===== -->
+    <style name="ShapeAppearance.BedrockRelay.Small" parent="ShapeAppearance.Material3.Corner.Small">
+        <item name="cornerSize">10dp</item>
+    </style>
+
+    <style name="ShapeAppearance.BedrockRelay.Medium" parent="ShapeAppearance.Material3.Corner.Medium">
+        <item name="cornerSize">16dp</item>
+    </style>
+
+    <style name="ShapeAppearance.BedrockRelay.Large" parent="ShapeAppearance.Material3.Corner.Large">
+        <item name="cornerSize">24dp</item>
+    </style>
+
+    <style name="ShapeAppearance.BedrockRelay.Pill" parent="ShapeAppearance.Material3.Corner.Full">
+        <item name="cornerSize">50%</item>
+    </style>
+
+    <!-- ===== Cards ===== -->
+    <style name="Widget.BedrockRelay.Card" parent="Widget.Material3.CardView.Elevated">
+        <item name="cardBackgroundColor">@color/surface</item>
+        <item name="cardElevation">0dp</item>
+        <item name="strokeColor">@color/card_stroke</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.BedrockRelay.Medium</item>
+        <item name="rippleColor">@color/accent_blue_surface</item>
+        <item name="android:foreground">?attr/selectableItemBackground</item>
+    </style>
+
+    <style name="Widget.BedrockRelay.Card.Flat" parent="Widget.BedrockRelay.Card">
+        <item name="android:foreground">@null</item>
+        <item name="android:clickable">false</item>
+        <item name="android:focusable">false</item>
+    </style>
+
+    <!-- ===== Buttons ===== -->
+    <style name="Widget.BedrockRelay.Button.Primary" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/accent_blue</item>
+        <item name="android:textColor">@color/text_on_accent</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">0.02</item>
+        <item name="fontFamily">sans-serif-medium</item>
+        <item name="cornerRadius">16dp</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="elevation">0dp</item>
+        <item name="rippleColor">@color/accent_blue_pressed</item>
+    </style>
+
+    <style name="Widget.BedrockRelay.Button.Tonal" parent="Widget.Material3.Button.TonalButton">
+        <item name="backgroundTint">@color/accent_blue_surface</item>
+        <item name="android:textColor">@color/accent_blue</item>
+        <item name="cornerRadius">16dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="elevation">0dp</item>
+    </style>
+
+    <style name="Widget.BedrockRelay.Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="strokeColor">@color/outline_soft</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="cornerRadius">16dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="elevation">0dp</item>
+    </style>
+
+    <style name="Widget.BedrockRelay.Button.Danger" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:textColor">@color/status_error</item>
+        <item name="strokeColor">@color/status_error_surface</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="cornerRadius">16dp</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="elevation">0dp</item>
+    </style>
+
+    <!-- ===== Icon buttons ===== -->
+    <style name="Widget.BedrockRelay.IconButton" parent="Widget.Material3.Button.IconButton.Filled">
+        <item name="iconTint">@color/text_secondary</item>
+        <item name="backgroundTint">@color/surface_variant</item>
+        <item name="iconSize">22dp</item>
+        <item name="android:minWidth">44dp</item>
+        <item name="android:minHeight">44dp</item>
+        <item name="rippleColor">@color/accent_blue_surface</item>
+    </style>
+
+    <style name="Widget.BedrockRelay.IconButton.Borderless" parent="Widget.Material3.Button.IconButton">
+        <item name="iconTint">@color/text_secondary</item>
+        <item name="backgroundTint">@android:color/transparent</item>
+        <item name="iconSize">22dp</item>
+    </style>
+
+    <!-- ===== Text ===== -->
+    <style name="TextAppearance.BedrockRelay.Headline" parent="TextAppearance.Material3.HeadlineSmall">
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">24sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">-0.01</item>
+        <item name="fontFamily">sans-serif</item>
+    </style>
+
+    <style name="TextAppearance.BedrockRelay.Title" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="TextAppearance.BedrockRelay.Body" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:textSize">14sp</item>
+        <item name="fontFamily">sans-serif</item>
+    </style>
+
+    <style name="TextAppearance.BedrockRelay.Caption" parent="TextAppearance.Material3.BodySmall">
+        <item name="android:textColor">@color/text_tertiary</item>
+        <item name="android:textSize">12sp</item>
+        <item name="fontFamily">sans-serif</item>
+    </style>
+
+    <style name="TextAppearance.BedrockRelay.Label" parent="TextAppearance.Material3.LabelMedium">
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:letterSpacing">0.08</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="TextAppearance.BedrockRelay.Log" parent="TextAppearance.Material3.BodySmall">
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:textSize">12sp</item>
+        <item name="fontFamily">monospace</item>
+    </style>
+
+    <!-- ===== Bottom navigation ===== -->
+    <style name="Widget.BedrockRelay.BottomNavigation" parent="Widget.Material3.BottomNavigationView">
+        <item name="itemIconTint">@color/nav_item_selector</item>
+        <item name="itemTextColor">@color/nav_item_selector</item>
+        <item name="itemActiveIndicatorStyle">@style/Widget.BedrockRelay.NavIndicator</item>
+        <item name="backgroundTint">@color/nav_bar</item>
+        <item name="elevation">0dp</item>
+        <item name="labelVisibilityMode">labeled</item>
+        <item name="android:minHeight">64dp</item>
+    </style>
+
+    <style name="Widget.BedrockRelay.NavIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+        <item name="android:color">@color/accent_blue_surface</item>
+    </style>
+
+    <!-- ===== Text inputs ===== -->
+    <style name="Widget.BedrockRelay.TextInput" parent="Widget.Material3.TextInputLayout.OutlinedBox">
+        <item name="boxBackgroundColor">@color/surface_variant</item>
+        <item name="boxStrokeColor">@color/text_input_stroke_selector</item>
+        <item name="boxStrokeWidth">1dp</item>
+        <item name="hintTextColor">@color/accent_blue</item>
+        <item name="android:textColorHint">@color/text_tertiary</item>
+        <item name="boxCornerRadiusTopStart">12dp</item>
+        <item name="boxCornerRadiusTopEnd">12dp</item>
+        <item name="boxCornerRadiusBottomStart">12dp</item>
+        <item name="boxCornerRadiusBottomEnd">12dp</item>
+    </style>
+
+    <!-- ===== Alert dialog ===== -->
+    <style name="ThemeOverlay.BedrockRelay.AlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorSurface">@color/surface_variant</item>
+        <item name="shapeAppearanceCornerMedium">@style/ShapeAppearance.BedrockRelay.Medium</item>
+        <item name="buttonBarPositiveButtonStyle">@style/Widget.BedrockRelay.Button.Primary</item>
+        <item name="buttonBarNegativeButtonStyle">@style/Widget.BedrockRelay.Button.Outlined</item>
+        <item name="buttonBarNeutralButtonStyle">@style/Widget.BedrockRelay.Button.Outlined</item>
+    </style>
+
+    <!-- ===== Chips ===== -->
+    <style name="Widget.BedrockRelay.Chip" parent="Widget.Material3.Chip.Assist">
+        <item name="chipBackgroundColor">@color/chip_bg_selector</item>
+        <item name="chipStrokeColor">@color/card_stroke</item>
+        <item name="chipStrokeWidth">1dp</item>
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="checkedIconVisible">false</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.BedrockRelay.Pill</item>
+    </style>
+
+    <style name="Widget.BedrockRelay.Chip.Selected" parent="Widget.Material3.Chip.Filter">
+        <item name="chipBackgroundColor">@color/chip_bg_checked_selector</item>
+        <item name="android:textColor">@color/accent_blue</item>
+        <item name="chipStrokeColor">@color/accent_blue_stroke</item>
+        <item name="chipStrokeWidth">1dp</item>
+    </style>
+</resources>

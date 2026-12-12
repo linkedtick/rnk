@@ -1,0 +1,225 @@
+name: Build APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      probe_host:
+        description: "Extra Bedrock host/IP for the real-server probe (blank to skip)"
+        required: false
+        default: ""
+        type: string
+      probe_port:
+        description: "UDP port for the extra probe target"
+        required: false
+        default: "19132"
+        type: string
+
+jobs:
+  build:
+    name: Rust GUI + Gradle APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # The workflow_dispatch publish step commits the built APK back to the
+    # branch (artifact uploads can be blocked by storage quota).
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Rust (Android targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Set up Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27d
+          add-to-path: false
+
+      - name: Cache cargo-ndk binary
+        id: cargo-ndk-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-v3-${{ runner.os }}
+
+      - name: Install cargo-ndk
+        if: steps.cargo-ndk-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-ndk --locked
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gui
+
+      - name: Environment diagnostics
+        run: |
+          echo "::notice::rustc $(rustc --version)"
+          echo "::notice::cargo $(cargo --version)"
+          echo "::notice::cargo-ndk $(cargo ndk --version 2>&1 | head -1)"
+          echo "::notice::java $(java -version 2>&1 | head -1)"
+          echo "::notice::NDK_HOME=${ANDROID_NDK_HOME:-unset} path=${{ steps.ndk.outputs.ndk-path }}"
+          rustup target list --installed | sed 's/^/::notice::target /'
+
+      - name: Rust host tests (mc_auth + mc_net)
+        run: |
+          set -o pipefail
+          # The live Microsoft device-code probe runs in its own tolerant
+          # step below; skip it here so a blocked endpoint cannot fail CI.
+          (cd mc_auth && cargo test -- --skip device_code_live_probe --skip xbox_rps_error_probe) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/mc-auth-tests.log || {
+            BLOCK=$(grep -B1 -A7 -E "^error(\[|:)|^error$|test result: FAILED|panicked at" /tmp/mc-auth-tests.log | head -n 70 || true)
+            if [ -z "$BLOCK" ]; then BLOCK=$(tail -n 40 /tmp/mc-auth-tests.log || true); fi
+            JOINT=$(printf '%s\n' "$BLOCK" | tr '\n' '|' | cut -c1-3000)
+            printf '::error::mc_auth tests failed: %s\n' "$JOINT" || true
+            { echo '### mc_auth host tests'; echo '```'; printf '%s\n' "$BLOCK"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+            exit 1
+          }
+          (cd mc_net && cargo test) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/mc-net-tests.log || {
+            BLOCK=$(grep -B1 -A7 -E "^error(\[|:)|^error$|test result: FAILED|panicked at" /tmp/mc-net-tests.log | head -n 70 || true)
+            if [ -z "$BLOCK" ]; then BLOCK=$(tail -n 40 /tmp/mc-net-tests.log || true); fi
+            JOINT=$(printf '%s\n' "$BLOCK" | tr '\n' '|' | cut -c1-3000)
+            printf '::error::mc_net tests failed: %s\n' "$JOINT" || true
+            { echo '### mc_net host tests'; echo '```'; printf '%s\n' "$BLOCK"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+            exit 1
+          }
+          echo "::notice::mc_auth + mc_net host tests passed"
+          (cd gui_layout && cargo test) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/layout-tests.log || {
+            BLOCK=$(grep -B1 -A7 -E "^error(\[|:)|^error$|test result: FAILED|panicked at" /tmp/layout-tests.log | head -n 70 || true)
+            if [ -z "$BLOCK" ]; then BLOCK=$(tail -n 40 /tmp/layout-tests.log || true); fi
+            JOINT=$(printf '%s\n' "$BLOCK" | tr '\n' '|' | cut -c1-3000)
+            printf '::error::gui_layout tests failed: %s\n' "$JOINT" || true
+            exit 1
+          }
+          echo "::notice::gui_layout screen-size tests passed"
+
+      - name: Real-server ping probe (public Bedrock servers, tolerant)
+        continue-on-error: true
+        env:
+          MC_NET_REAL_PROBE: "1"
+          MC_NET_PROBE_OUT: /tmp/probe-results.txt
+          MC_NET_PROBE_HOST: ${{ inputs.probe_host }}
+          MC_NET_PROBE_PORT: ${{ inputs.probe_port }}
+        run: |
+          (cd mc_net && cargo test real_server_probe -- --nocapture) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/real-probe.log || true
+          if [ -s /tmp/probe-results.txt ]; then
+            while IFS= read -r line; do echo "::notice::PROBE $line"; done < /tmp/probe-results.txt
+          else
+            echo "::warning::real-server probe produced no results"
+          fi
+
+      - name: Microsoft device-code live probe (notice)
+        run: |
+          (cd mc_auth && cargo test probe -- --nocapture) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/probe.log || true
+          if grep '^PROBE' /tmp/probe.log; then
+            grep '^PROBE' /tmp/probe.log | sed 's/^PROBE/::notice::PROBE/' || true
+          else
+            echo "::warning::device-code live probe produced no PROBE lines"
+          fi
+
+      - name: Build Rust GUI (libgui.so)
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -o pipefail
+          # Fallback NDK discovery if the action output is empty.
+          if [ -z "$ANDROID_NDK_HOME" ] || [ ! -d "$ANDROID_NDK_HOME" ]; then
+            ANDROID_NDK_HOME=$(ls -d "${ANDROID_ROOT:-/usr/local/lib/android/sdk}"/ndk/* 2>/dev/null | sort -V | tail -1)
+            export ANDROID_NDK_HOME
+          fi
+          echo "::notice::using NDK at ${ANDROID_NDK_HOME:-<none>}"
+          # cargo-ndk resolves the manifest from the working directory,
+          # so it must run from the crate root. The gui crate links the
+          # relay engine in-process, producing one libgui.so per ABI.
+          cd gui
+          cargo ndk \
+            -t arm64-v8a \
+            -t armeabi-v7a \
+            -t x86_64 \
+            -o ../app/src/main/jniLibs \
+            build --release \
+            2>&1 | tee /tmp/rust-build.log || {
+              echo "Rust build failed."
+              # Strip color, then emit only error lines (annotations are
+              # capped per step at ~10; guard everything under `set -e`).
+              sed 's/\x1b\[[0-9;]*m//g' /tmp/rust-build.log > /tmp/rust-clean.log || true
+              BLOCK=$(grep -B1 -A8 -E "^error(\[|:)|^error$|linking with" /tmp/rust-clean.log | head -n 140 || true)
+              if [ -z "$BLOCK" ]; then
+                BLOCK=$(tail -n 60 /tmp/rust-clean.log || true)
+              fi
+              JOINT=$(printf '%s\n' "$BLOCK" | tr '\n' '|' | cut -c1-5000)
+              printf '::error::Rust build failed: %s\n' "$JOINT" || true
+              { echo '### Rust build failure'; echo '```'; printf '%s\n' "$BLOCK"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+              exit 1
+            }
+          cd ..
+          echo "Packaged native libraries:"
+          find app/src/main/jniLibs -name "*.so" -exec ls -la {} \;
+          COUNT=$(find app/src/main/jniLibs -name "*.so" | wc -l)
+          echo "::notice::found $COUNT native library files"
+          if [ "$COUNT" -lt 3 ]; then
+            echo "::error::expected .so files for 3 ABIs, found $COUNT"
+            exit 1
+          fi
+
+      - name: Build debug APK
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee /tmp/gradle-build.log || {
+            echo "Gradle build failed; last lines follow."
+            tail -n 80 /tmp/gradle-build.log | sed 's/^/::error::/'
+            exit 1
+          }
+
+      - name: Verify signature and report
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1)
+          echo "Using $APKSIGNER"
+          "$APKSIGNER" verify --print-certs "$APK"
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort | tail -1)
+          "$AAPT2" dump badging "$APK" | head -6
+          OUT="BedrockRelay-debug-${{ github.run_number }}.apk"
+          cp "$APK" "$OUT"
+          ls -la "$OUT"
+
+      - name: Upload APK artifact
+        # The build itself has succeeded at this point. Artifact storage is
+        # account-level: when GitHub's quota is exhausted uploads fail until
+        # usage is recalculated (every 6-12 hours), so don't redden the run.
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: BedrockRelay-debug-apk
+          path: BedrockRelay-debug-*.apk
+          if-no-files-found: error
+
+      - name: Publish APK to branch (workflow_dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp BedrockRelay-debug-*.apk BedrockRelay-v1.1.0.apk
+          git add BedrockRelay-v1.1.0.apk
+          if git diff --cached --quiet; then
+            echo "::notice::APK unchanged — nothing to publish"
+          else
+            git commit -m "Publish built APK [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+            echo "::notice::published built APK to ${GITHUB_REF_NAME}"
+          fi

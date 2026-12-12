@@ -1,0 +1,9 @@
+[package]
+name = "mc_net"
+version = "0.1.0"
+edition = "2021"
+description = "RakNet/Bedrock networking: LAN discovery, pings, packet codec (tokio)"
+license = "MIT"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
