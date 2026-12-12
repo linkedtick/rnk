@@ -102,7 +102,7 @@ fn with_activity<R>(
 /// like "Activity not found" reach the Logs screen instead of vanishing.
 fn describe(env: &mut jni::JNIEnv, step: &str) -> String {
     let exc = if matches!(env.exception_check(), Ok(true)) {
-        let e = env.exception_occurrence().ok();
+        let e = env.exception_occurred().ok();
         env.exception_clear().ok();
         e
     } else {
