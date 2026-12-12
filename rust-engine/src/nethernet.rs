@@ -220,11 +220,18 @@ pub fn build_server_data(protocol: i32, version: &str, nonce_hex: &str) -> Vec<u
 
 /// Builds the full wire bytes of a `DiscoveryResponsePacket` advertising
 /// the relay's world card.
+///
+/// The `ServerData` payload travels **hex-encoded** (ASCII hex of every
+/// byte) behind a u32 length — go-nethernet's `ResponsePacket.Write`
+/// hex-encodes before writing, and the df-mc spec calls the field a
+/// "hex-encoded ServerData payload". Vanilla ignores the length on read
+/// and decodes the rest as hex.
 pub fn build_response(sender_id: u64, server_data: &[u8]) -> Vec<u8> {
-    let mut body = Vec::with_capacity(4 + server_data.len());
-    // u32 length prefix: vanilla writes it and ignores it when reading.
-    body.extend_from_slice(&(server_data.len() as u32).to_le_bytes());
-    body.extend_from_slice(server_data);
+    let hex_str: String = server_data.iter().map(|b| format!("{b:02x}")).collect();
+    let hex_bytes = hex_str.as_bytes();
+    let mut body = Vec::with_capacity(4 + hex_bytes.len());
+    body.extend_from_slice(&(hex_bytes.len() as u32).to_le_bytes());
+    body.extend_from_slice(hex_bytes);
     seal(sender_id, ID_RESPONSE, &body)
 }
 
@@ -253,11 +260,28 @@ mod tests {
         assert_eq!(declared, payload.len(), "length prefix counts itself");
         assert_eq!(read_u16(&payload[2..4]), Some(ID_RESPONSE));
         assert_eq!(read_u64(&payload[4..12]), Some(0x1111_2222_3333_4444));
-        // body = u32 len + ServerData
+        // body = u32 len + HEX-ENCODED ServerData (vanilla hex-decodes it)
         let body = &payload[2 + 2 + 8 + 8..];
         let sd_len = u32::from_le_bytes(body[..4].try_into().unwrap()) as usize;
-        assert_eq!(sd_len, data.len());
-        assert_eq!(&body[4..], &data[..]);
+        assert_eq!(sd_len, data.len() * 2, "hex doubles the byte count");
+        let hex_str = std::str::from_utf8(&body[4..4 + sd_len]).expect("hex is ascii");
+        let decoded = (0..hex_str.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex_str[i..i + 2], 16).unwrap())
+            .collect::<Vec<u8>>();
+        assert_eq!(decoded, data, "hex roundtrip recovers ServerData");
+    }
+
+    #[test]
+    fn response_body_is_hex() {
+        let data = build_server_data(2225, "1.26.66", "aabb");
+        let wire = build_response(1, &data);
+        let payload = decrypt_wire(&wire).unwrap();
+        let body = &payload[2 + 2 + 8 + 8..];
+        let len = u32::from_le_bytes(body[..4].try_into().unwrap()) as usize;
+        let hex_part = &body[4..4 + len];
+        assert!(hex_part.iter().all(|b| b.is_ascii_hexdigit()), "must be hex ascii");
+        assert_eq!(hex_part.len() % 2, 0);
     }
 
     #[test]
