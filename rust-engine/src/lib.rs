@@ -6,6 +6,7 @@
 
 pub mod engine;
 pub mod logging;
+pub mod nethernet;
 pub mod protocol;
 
 use std::sync::{Mutex, OnceLock};

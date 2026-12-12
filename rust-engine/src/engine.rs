@@ -56,6 +56,8 @@ pub struct Snapshot {
     pub lan_pings_rx: u64,
     /// Post-start LAN self-test result (multicast, broadcast).
     pub lan_self_test: Option<(bool, bool)>,
+    /// NetherNet discovery requests answered (UDP 7551).
+    pub nether_requests: u64,
     pub error: Option<String>,
 }
 
@@ -80,6 +82,28 @@ struct Core {
     lan_self_test: Option<(bool, bool)>,
     lan_port_bound: bool,
     lan_multicast_joined: bool,
+}
+
+/// Binds the NetherNet discovery responder on UDP 7551 with port sharing
+/// enabled: Minecraft itself holds 7551 while it runs, and broadcast
+/// datagrams are delivered to every socket sharing the port.
+fn bind_discovery_socket() -> Option<std::net::UdpSocket> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).ok()?;
+    let _ = socket.set_reuse_address(true);
+    #[cfg(unix)]
+    let _ = socket.set_reuse_port(true);
+    let addr = std::net::SocketAddr::from(std::net::SocketAddrV4::new(
+        std::net::Ipv4Addr::UNSPECIFIED,
+        7551,
+    ));
+    socket.bind(&addr.into()).ok()?;
+    socket.set_broadcast(true).ok()?;
+    let std_sock: std::net::UdpSocket = socket.into();
+    std_sock
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .ok()?;
+    Some(std_sock)
 }
 
 /// Sends one unconnected ping to `target` and waits briefly for a pong —
@@ -147,6 +171,9 @@ struct Counters {
     /// A rejected ping-shaped or foreign datagram on the LAN port was
     /// logged once — surfaces packets we cannot answer.
     lan_foreign_logged: AtomicBool,
+    /// NetherNet discovery requests (UDP 7551) answered with a world
+    /// card — how current Minecraft clients list the relay.
+    nether_requests: AtomicU64,
 }
 
 impl Default for Counters {
@@ -160,6 +187,7 @@ impl Default for Counters {
             lan_pings_rx: AtomicU64::new(0),
             lan_first_logged: AtomicBool::new(false),
             lan_foreign_logged: AtomicBool::new(false),
+            nether_requests: AtomicU64::new(0),
         }
     }
 }
@@ -220,6 +248,7 @@ impl RelayEngine {
                     lan_multicast_joined: false,
                     lan_pings_rx: self.counters.lan_pings_rx.load(Ordering::Relaxed),
                     lan_self_test: None,
+                    nether_requests: self.counters.nether_requests.load(Ordering::Relaxed),
                     error: Some("engine state poisoned".into()),
                 }
             }
@@ -242,6 +271,7 @@ impl RelayEngine {
             lan_multicast_joined: guard.lan_multicast_joined,
             lan_pings_rx: self.counters.lan_pings_rx.load(Ordering::Relaxed),
             lan_self_test: guard.lan_self_test,
+            nether_requests: self.counters.nether_requests.load(Ordering::Relaxed),
             error: guard.error.clone(),
         }
     }
@@ -309,6 +339,7 @@ impl RelayEngine {
         self.counters.lan_pings_rx.store(0, Ordering::Relaxed);
         self.counters.lan_first_logged.store(false, Ordering::Relaxed);
         self.counters.lan_foreign_logged.store(false, Ordering::Relaxed);
+        self.counters.nether_requests.store(0, Ordering::Relaxed);
 
         self.stop.store(false, Ordering::SeqCst);
 
@@ -674,6 +705,116 @@ impl RelayEngine {
                 .ok();
         }
 
+        // NetherNet discovery responder on UDP 7551 — the only protocol
+        // Minecraft 1.26.50+ clients query for Friends → LAN Games (RakNet
+        // discovery on 19132 was removed from the client in 26.60, which
+        // is why answering :19132 alone never produced a LAN entry).
+        let nether_discovery = if lan_suppressed {
+            None
+        } else {
+            match bind_discovery_socket() {
+                None => {
+                    logs().push(
+                        "warn",
+                        "relay",
+                        "NetherNet discovery: could not bind UDP 7551 (port taken) — current Minecraft will not list this relay",
+                    );
+                    None
+                }
+                Some(sock) => {
+                    let network_id: u64 = {
+                        let t = now_ms() as u64;
+                        t.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 0x8000_0000_0000_0000
+                    };
+                    let server_data = nethernet::build_server_data(
+                        protocol::PROTOCOL_VERSION as i32,
+                        protocol::MINECRAFT_VERSION,
+                        &format!("{network_id:016x}"),
+                    );
+                    let stop_d = Arc::clone(&self.stop);
+                    let counters_d = Arc::clone(&self.counters);
+                    logs().push(
+                        "info",
+                        "relay",
+                        "NetherNet discovery listening on UDP 7551 (Friends → LAN for Minecraft 1.26.50+)",
+                    );
+                    thread::Builder::new()
+                        .name("nether-discovery".into())
+                        .spawn(move || {
+                            let mut first_ok = true;
+                            let mut first_bad = true;
+                            loop {
+                                if stop_d.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                let mut buf = [0u8; 2048];
+                                match sock.recv_from(&mut buf) {
+                                    Ok((n, from)) => {
+                                        if nethernet::parse_request(&buf[..n]).is_some() {
+                                            let wire = nethernet::build_response(
+                                                network_id,
+                                                &server_data,
+                                            );
+                                            // Broadcast (how vanilla servers
+                                            // answer — reaches every socket
+                                            // sharing the port, including
+                                            // Minecraft's own) plus a unicast
+                                            // copy to the asker.
+                                            let _ = sock.send_to(&wire, from);
+                                            let _ = sock
+                                                .send_to(&wire, "255.255.255.255:7551");
+                                            counters_d
+                                                .nether_requests
+                                                .fetch_add(1, Ordering::Relaxed);
+                                            if first_ok {
+                                                first_ok = false;
+                                                logs().push(
+                                                    "info",
+                                                    "relay",
+                                                    format!(
+                                                        "NetherNet discovery request from {from} — world card sent"
+                                                    ),
+                                                );
+                                            }
+                                        } else if nethernet::packet_id(&buf[..n])
+                                            == Some(1)
+                                        {
+                                            // A response — either our own
+                                            // broadcast looped back or another
+                                            // server's card. Nothing to do.
+                                        } else if first_bad {
+                                            first_bad = false;
+                                            logs().push(
+                                                "warn",
+                                                "relay",
+                                                format!(
+                                                    "non-request datagram on UDP 7551 from {from} ({n} bytes)"
+                                                ),
+                                            );
+                                        }
+                                    }
+                                    Err(ref e)
+                                        if e.kind() == ErrorKind::WouldBlock
+                                            || e.kind() == ErrorKind::TimedOut => {}
+                                    Err(ref e) if e.kind() == ErrorKind::Interrupted => {}
+                                    Err(e) => {
+                                        if !stop_d.load(Ordering::Relaxed) {
+                                            logs().push(
+                                                "warn",
+                                                "relay",
+                                                format!("NetherNet discovery socket error: {e}"),
+                                            );
+                                        }
+                                        break;
+                                    }
+                                }
+                            }
+                        })
+                        .ok()
+                }
+            }
+        };
+
         {
             let mut threads = self
                 .threads
@@ -683,6 +824,9 @@ impl RelayEngine {
             threads.push(client_to_upstream);
             threads.push(upstream_to_client);
             if let Some(t) = lan_advertiser {
+                threads.push(t);
+            }
+            if let Some(t) = nether_discovery {
                 threads.push(t);
             }
         }

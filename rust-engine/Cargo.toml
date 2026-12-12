@@ -15,6 +15,13 @@ crate-type = ["rlib"]
 jni = "0.21"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# NetherNet LAN discovery (UDP 7551): AES-256-ECB + HMAC-SHA256 wire format.
+aes = "0.8"
+hmac = "0.12"
+sha2 = "0.10"
+# SO_REUSEADDR/SO_REUSEPORT so the responder can share UDP 7551 with
+# Minecraft itself (the game holds that port while it runs).
+socket2 = "0.5"
 
 [profile.release]
 lto = true

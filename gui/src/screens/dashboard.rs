@@ -382,6 +382,19 @@ impl DashState {
                     }
                 }
             }
+            // NetherNet discovery (UDP 7551) — what current Minecraft
+            // actually queries for the Friends → LAN list. The count only
+            // moves once the LAN Games tab is open and the client asks.
+            if store.settings.lan_advertise {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "NetherNet discovery (UDP 7551): {} request(s) answered",
+                        status.nether_requests
+                    ))
+                    .size(13.0)
+                    .color(s.on_surface_variant),
+                );
+            }
             let mut problems: Vec<String> = Vec::new();
             if !status.lan_port_bound {
                 problems.push("advertisement socket not bound".into());
@@ -391,7 +404,12 @@ impl DashState {
             }
             if !store.settings.multicast_lock {
                 problems.push("Wi-Fi multicast lock module is off".into());
-            } else if !crate::mc_detect::multicast_lock_held() {
+            } else if !crate::mc_detect::multicast_lock_held()
+                && status.lan_self_test != Some((true, true))
+            {
+                // The lock only gates over-the-air multicast reception; the
+                // post-start self-test proves same-device loopback works, so
+                // a missing lock API is not a discovery failure then.
                 problems.push(format!(
                     "Wi-Fi multicast lock unavailable ({})",
                     crate::mc_detect::multicast_lock_error()
