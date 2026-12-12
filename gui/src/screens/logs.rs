@@ -28,6 +28,11 @@ impl LogsState {
                     .weak()
                     .size(13.0),
             );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::theme::text_button(ui, "Clear").clicked() {
+                    feed.clear_view();
+                }
+            });
         });
         ui.add_space(6.0);
 

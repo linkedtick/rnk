@@ -3,15 +3,10 @@
 
 use crate::auth_ui::AuthUi;
 use crate::theme;
-use crate::Actions;
 use eframe::egui;
 
-pub fn ui(ui: &mut egui::Ui, auth: &mut AuthUi, flags: &mut Actions) {
+pub fn ui(ui: &mut egui::Ui, auth: &mut AuthUi) {
     let s = theme::scheme();
-    if flags.add_account {
-        flags.add_account = false;
-        auth.begin_login();
-    }
     ui.add_space(4.0);
 
     if let Some(err) = &auth.load_error {
@@ -43,6 +38,16 @@ pub fn ui(ui: &mut egui::Ui, auth: &mut AuthUi, flags: &mut Actions) {
             );
             ui.add_space(8.0);
             if theme::tonal_button(ui, "Sign in with Microsoft").clicked() {
+                auth.begin_login();
+            }
+        });
+    }
+
+    if !auth.summaries.is_empty() {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            if theme::tonal_button(ui, "Add Microsoft account").clicked() {
                 auth.begin_login();
             }
         });

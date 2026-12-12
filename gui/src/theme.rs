@@ -164,8 +164,8 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui:
         ui.set_min_width((avail - 36.0).max(160.0));
         egui::Frame::none()
             .fill(scheme().surface_container)
-            .rounding(12.0)
-            .inner_margin(egui::Margin::symmetric(15.0, 15.0))
+            .rounding(16.0)
+            .inner_margin(egui::Margin::symmetric(16.0, 16.0))
             .show(ui, add)
     });
     r.inner
@@ -282,6 +282,116 @@ pub fn paint_tab_icon(painter: &egui::Painter, tab: Tab, rect: egui::Rect, color
 /// Small filled dot used for status chips.
 pub fn status_dot(painter: &egui::Painter, pos: egui::Pos2, color: egui::Color32, radius: f32) {
     painter.circle_filled(pos, radius, color);
+}
+
+/// Chain/link glyph for the Connect FAB (two interlocking oval links).
+pub fn chain_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let stroke = egui::Stroke::new(2.2, color);
+    let c = rect.center();
+    let a = rect.width() * 0.34; // ellipse semi-major
+    let b = rect.width() * 0.17; // ellipse semi-minor
+    let rot: f32 = std::f32::consts::FRAC_PI_4; //45 degrees
+    let (sr, cr) = (rot.sin(), rot.cos());
+    let oval = |center: egui::Pos2, scale: f32| -> Vec<egui::Pos2> {
+        (0..=26)
+            .map(|i| {
+                let t = i as f32 / 26.0 * std::f32::consts::TAU;
+                let (ex, ey) = (a * scale * t.cos(), b * scale * t.sin());
+                let (rx, ry) = (ex * cr - ey * sr, ex * sr + ey * cr);
+                egui::pos2(center.x + rx, center.y + ry)
+            })
+            .collect()
+    };
+    let off = a * 0.62;
+    let (dx, dy) = (off * cr, off * sr);
+    painter.add(egui::epaint::PathShape::line(
+        oval(egui::pos2(c.x - dx, c.y - dy), 1.0),
+        stroke,
+    ));
+    painter.add(egui::epaint::PathShape::line(
+        oval(egui::pos2(c.x + dx, c.y + dy), 1.0),
+        stroke,
+    ));
+}
+
+/// Simplified Minecraft grass-block icon (isometric cube) for the
+/// Detected Application card — drawn with primitives, no assets.
+pub fn grass_block_icon(painter: &egui::Painter, rect: egui::Rect) {
+    let cx = rect.center().x;
+    let top = rect.top() + rect.height() * 0.06;
+    let hw = rect.width() * 0.46;
+    let hh = rect.height() * 0.22;
+    let face = rect.height() * 0.40;
+    let mid_y = top + hh;
+
+    // Left face (darker dirt).
+    painter.add(egui::epaint::PathShape {
+        points: vec![
+            egui::pos2(cx - hw, mid_y),
+            egui::pos2(cx, mid_y + hh),
+            egui::pos2(cx, mid_y + hh + face),
+            egui::pos2(cx - hw, mid_y + face),
+        ],
+        closed: true,
+        fill: egui::Color32::from_rgb(0x6D4C33),
+        stroke: egui::Stroke::NONE,
+    });
+    // Right face (lighter dirt).
+    painter.add(egui::epaint::PathShape {
+        points: vec![
+            egui::pos2(cx + hw, mid_y),
+            egui::pos2(cx, mid_y + hh),
+            egui::pos2(cx, mid_y + hh + face),
+            egui::pos2(cx + hw, mid_y + face),
+        ],
+        closed: true,
+        fill: egui::Color32::from_rgb(0x8D6547),
+        stroke: egui::Stroke::NONE,
+    });
+    // Top face (grass).
+    painter.add(egui::epaint::PathShape {
+        points: vec![
+            egui::pos2(cx, top),
+            egui::pos2(cx + hw, mid_y),
+            egui::pos2(cx, mid_y + hh),
+            egui::pos2(cx - hw, mid_y),
+        ],
+        closed: true,
+        fill: egui::Color32::from_rgb(0x77B255),
+        stroke: egui::Stroke::NONE,
+    });
+}
+
+/// Circle-with-check glyph for the signed-in account status card.
+pub fn check_circle_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.44;
+    painter.circle_stroke(c, r, egui::Stroke::new(2.4, color));
+    let (dx, dy) = (r * 0.52, r * 0.06);
+    painter.add(egui::epaint::PathShape::line(
+        vec![
+            egui::pos2(c.x - dx, c.y - dy),
+            egui::pos2(c.x - dx * 0.15, c.y + dy + r * 0.42),
+            egui::pos2(c.x + dx, c.y - dy - r * 0.34),
+        ],
+        egui::Stroke::new(2.6, color),
+    ));
+}
+
+/// Arc spinner for the "Connecting…" FAB state.
+pub fn spinner(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32, angle: f32) {
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.42;
+    let pts: Vec<egui::Pos2> = (0..18)
+        .map(|i| {
+            let a = angle + i as f32 / 17.0 * std::f32::consts::TAU * 0.75;
+            egui::pos2(c.x + r * a.cos(), c.y + r * a.sin())
+        })
+        .collect();
+    painter.add(egui::epaint::PathShape::line(
+        pts,
+        egui::Stroke::new(2.6, color),
+    ));
 }
 
 /// App-bar action glyphs.

@@ -87,6 +87,14 @@ jobs:
             exit 1
           }
           echo "::notice::mc_auth + mc_net host tests passed"
+          (cd gui_layout && cargo test) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/layout-tests.log || {
+            BLOCK=$(grep -B1 -A7 -E "^error(\[|:)|^error$|test result: FAILED|panicked at" /tmp/layout-tests.log | head -n 70 || true)
+            if [ -z "$BLOCK" ]; then BLOCK=$(tail -n 40 /tmp/layout-tests.log || true); fi
+            JOINT=$(printf '%s\n' "$BLOCK" | tr '\n' '|' | cut -c1-3000)
+            printf '::error::gui_layout tests failed: %s\n' "$JOINT" || true
+            exit 1
+          }
+          echo "::notice::gui_layout screen-size tests passed"
 
       - name: Microsoft device-code live probe (notice)
         run: |

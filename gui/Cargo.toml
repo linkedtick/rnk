@@ -28,6 +28,9 @@ serde_json = "1"
 relay_engine = { path = "../rust-engine" }
 mc_auth = { path = "../mc_auth" }
 mc_net = { path = "../mc_net" }
+gui_layout = { path = "../gui_layout" }
+jni = "0.21"
+ndk-context = "1"
 tokio = { version = "1", features = [
     "rt-multi-thread",
     "net",

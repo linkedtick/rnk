@@ -9,28 +9,30 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Dashboard,
-    Accounts,
-    Servers,
     Logs,
+    Accounts,
     Settings,
+    /// Not a bottom-navigation destination — reached from the overflow
+    /// menu so the navigation bar stays exactly four items.
+    Servers,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [
+    /// The four bottom-navigation destinations, in reference order.
+    pub const ALL: [Tab; 4] = [
         Tab::Dashboard,
-        Tab::Accounts,
-        Tab::Servers,
         Tab::Logs,
+        Tab::Accounts,
         Tab::Settings,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             Tab::Dashboard => "Dashboard",
-            Tab::Accounts => "Accounts",
-            Tab::Servers => "Servers",
             Tab::Logs => "Logs",
+            Tab::Accounts => "Accounts",
             Tab::Settings => "Settings",
+            Tab::Servers => "Servers",
         }
     }
 }

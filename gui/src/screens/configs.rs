@@ -4,11 +4,11 @@
 
 use super::Tab;
 use super::dashboard::DashState;
-use crate::engine::{EngineHandle, Op};
+use crate::engine::EngineHandle;
 use crate::net_ui::NetUi;
 use crate::state::Store;
+use crate::auth_ui::AuthUi;
 use crate::theme;
-use crate::Actions;
 use eframe::egui;
 
 #[derive(Default)]
@@ -33,24 +33,12 @@ impl ServersState {
         dash: &mut DashState,
         engine: &EngineHandle,
         net: &mut NetUi,
-        flags: &mut Actions,
+        auth: &AuthUi,
         nav: &mut Tab,
+        mc_version: Option<&str>,
     ) {
         let s = theme::scheme();
 
-        if flags.scan_lan {
-            flags.scan_lan = false;
-            net.start_scan();
-        }
-        if flags.add_server {
-            flags.add_server = false;
-            self.add_open = true;
-            self.form_name.clear();
-            self.form_host.clear();
-            self.form_port = "19132".into();
-            self.form_local = "19133".into();
-            self.form_error = None;
-        }
         // First visit: kick off a real LAN scan automatically.
         if !self.auto_scan_done && !net.scanning && net.last_scan_ms == 0 {
             self.auto_scan_done = true;
@@ -59,6 +47,20 @@ impl ServersState {
 
         // --- LAN section ---
         self.section(ui, "LAN servers");
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if net.scanning {
+                    ui.label(
+                        egui::RichText::new("Scanning…")
+                            .size(13.0)
+                            .color(s.on_surface_variant),
+                    );
+                } else if theme::text_button(ui, "Scan").clicked() {
+                    net.start_scan();
+                }
+            });
+        });
         if net.scanning {
             ui.horizontal(|ui| {
                 ui.add_space(18.0);
@@ -78,7 +80,7 @@ impl ServersState {
                 );
                 ui.label(
                     egui::RichText::new(
-                        "Open a world to LAN in Minecraft on the same network, then tap refresh.",
+                        "Open a world to LAN in Minecraft on the same network, then tap Scan.",
                     )
                     .size(13.0)
                     .color(s.outline),
@@ -123,7 +125,10 @@ impl ServersState {
                     self.join(
                         dash,
                         engine,
+                        store,
+                        auth,
                         nav,
+                        mc_version,
                         addr.ip().to_string(),
                         addr.port(),
                         19132,
@@ -135,6 +140,19 @@ impl ServersState {
 
         // --- Saved section ---
         self.section(ui, "Saved servers");
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::text_button(ui, "Add server").clicked() {
+                    self.add_open = true;
+                    self.form_name.clear();
+                    self.form_host.clear();
+                    self.form_port = "19132".into();
+                    self.form_local = "19133".into();
+                    self.form_error = None;
+                }
+            });
+        });
         if store.configs.is_empty() {
             theme::card(ui, |ui| {
                 ui.label(
@@ -144,7 +162,7 @@ impl ServersState {
                 );
                 ui.label(
                     egui::RichText::new(
-                        "Tap + in the app bar to add a server by address.",
+                        "Use the Add server button above to enter an address manually.",
                     )
                     .size(13.0)
                     .color(s.outline),
@@ -194,7 +212,10 @@ impl ServersState {
                         self.join(
                             dash,
                             engine,
+                            store,
+                            auth,
                             nav,
+                            mc_version,
                             cfg.host.clone(),
                             cfg.port,
                             cfg.local_port,
@@ -365,30 +386,25 @@ impl ServersState {
         ui.add_space(4.0);
     }
 
-    /// Points the relay at a server and starts it — a real join.
+    /// Points the relay at a server and runs the full Connect workflow
+    /// (auth + Minecraft + version checks), then returns to the Dashboard.
+    #[allow(clippy::too_many_arguments)]
     fn join(
         &mut self,
         dash: &mut DashState,
         engine: &EngineHandle,
+        store: &mut Store,
+        auth: &AuthUi,
         nav: &mut Tab,
+        mc_version: Option<&str>,
         host: String,
         port: u16,
         local_port: u16,
         label: &str,
     ) {
-        dash.load_target(host.clone(), port, local_port);
-        dash.busy = true;
-        dash.error.clear();
         relay_engine::log_info!("servers", "join requested: {label} ({host}:{port})");
-        if engine.submit(Op::Start {
-            host,
-            port,
-            local_port,
-        }) {
-            *nav = Tab::Dashboard;
-        } else {
-            dash.busy = false;
-            dash.error = "engine busy — try again".into();
-        }
+        dash.load_target(host, port, local_port);
+        dash.try_connect(engine, store, auth, mc_version);
+        *nav = Tab::Dashboard;
     }
 }

@@ -3,18 +3,20 @@
 //! Built with egui + winit + eframe and hosted by Android's NativeActivity —
 //! no Kotlin/Java application code anywhere in the app.
 //!
-//! Design language follows the Material You reference app: large top
-//! app bars, surface-container cards, an extended FAB, and a pill
-//! bottom navigation bar — all painted by [`theme`] with egui primitives.
+//! Layout follows the reference design: a large title header with an
+//! overflow menu, surface-container cards, a floating Connect button that
+//! always sits above the bottom navigation, and a four-destination pill
+//! navigation bar.
 
 pub mod auth_ui;
 pub mod engine;
+pub mod mc_detect;
 pub mod net_ui;
 pub mod screens;
 pub mod state;
 pub mod theme;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui;
@@ -33,17 +35,6 @@ fn data_dir() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(".bedrock-relay"))
 }
 
-/// One-frame action flags: app-bar buttons set them, the active screen
-/// consumes them.
-#[derive(Default)]
-pub struct Actions {
-    pub add_account: bool,
-    pub scan_lan: bool,
-    pub add_server: bool,
-    pub clear_logs: bool,
-    pub about: bool,
-}
-
 pub struct RelayApp {
     tab: Tab,
     engine: engine::EngineHandle,
@@ -56,6 +47,12 @@ pub struct RelayApp {
     logs_ui: screens::logs::LogsState,
     settings_ui: screens::settings::SettingsState,
     about_open: bool,
+    /// Overflow (⋮) menu state: open flag + anchor position.
+    overflow_open: bool,
+    overflow_pos: Option<egui::Pos2>,
+    /// Cached result of the dynamic Minecraft installation check.
+    mc_version: Option<String>,
+    mc_check_pending: bool,
 }
 
 impl RelayApp {
@@ -70,6 +67,9 @@ impl RelayApp {
         let auth = auth_ui::AuthUi::new(&data_dir());
         let net = net_ui::NetUi::new();
 
+        // First dynamic Minecraft check happens on the first Dashboard frame.
+        let mc_version = mc_detect::minecraft_version();
+
         RelayApp {
             tab: Tab::Dashboard,
             engine,
@@ -82,6 +82,10 @@ impl RelayApp {
             logs_ui: screens::logs::LogsState::default(),
             settings_ui: screens::settings::SettingsState,
             about_open: false,
+            overflow_open: false,
+            overflow_pos: None,
+            mc_version,
+            mc_check_pending: false,
         }
     }
 }
@@ -96,6 +100,17 @@ impl eframe::App for RelayApp {
         self.auth.poll_op();
         self.net.poll();
 
+        // Re-check the installed Minecraft version every time the
+        // Dashboard is (re-)opened — dynamic, never hardcoded.
+        if self.tab == Tab::Dashboard {
+            if self.mc_check_pending {
+                self.mc_version = mc_detect::minecraft_version();
+                self.mc_check_pending = false;
+            }
+        } else {
+            self.mc_check_pending = true;
+        }
+
         // Android system bar inset (top): status-bar colour tint reflecting
         // the engine state (idle → background, running → accent, error → red).
         #[cfg(target_os = "android")]
@@ -103,7 +118,9 @@ impl eframe::App for RelayApp {
             let st = engine::engine().status();
             let s = theme::scheme();
             let color = match st.state {
-                relay_engine::engine::EngineState::Running => egui::Color32::from_rgb(0x2A, 0x4A, 0x7F),
+                relay_engine::engine::EngineState::Running => {
+                    egui::Color32::from_rgb(0x2A, 0x4A, 0x7F)
+                }
                 relay_engine::engine::EngineState::Error => s.error_container,
                 _ => s.background,
             };
@@ -113,10 +130,9 @@ impl eframe::App for RelayApp {
                 .show(ctx, |_ui| {});
         }
 
-        let mut flags = Actions::default();
-        self.app_bar(ctx, &mut flags);
+        self.app_bar(ctx);
 
-        // Material bottom navigation with a selected-state pill.
+        // Fixed bottom navigation: four destinations, pill indicator.
         let s = theme::scheme();
         egui::TopBottomPanel::bottom("nav")
             .frame(
@@ -126,48 +142,43 @@ impl eframe::App for RelayApp {
             )
             .show(ctx, |ui| {
                 let total = ui.available_width();
-                let n = Tab::ALL.len() as f32;
-                let cell_w = total / n;
+                let cell_w = gui_layout::nav_cell_width(total, Tab::ALL.len());
                 ui.horizontal(|ui| {
                     for tab in Tab::ALL {
                         let selected = self.tab == tab;
                         let (rect, resp) =
-                            ui.allocate_exact_size(egui::vec2(cell_w, 58.0), egui::Sense::click());
+                            ui.allocate_exact_size(egui::vec2(cell_w, 52.0), egui::Sense::click());
                         if resp.clicked() {
                             self.tab = tab;
                         }
+                        if selected {
+                            // Purple selection pill behind the icon.
+                            let pill = egui::Rect::from_center_size(
+                                egui::pos2(rect.center().x, rect.top() + 15.0),
+                                egui::vec2(64.0, 32.0),
+                            );
+                            ui.painter().rect_filled(pill, 16.0, s.primary_container);
+                        }
                         let icon_color = if selected {
-                            s.on_secondary_container
+                            s.on_primary_container
                         } else {
                             s.on_surface_variant
                         };
                         let label_color = if selected { s.on_surface } else { s.on_surface_variant };
-                        if selected {
-                            // M3 navigation indicator pill behind the icon.
-                            let pill = egui::Rect::from_center_size(
-                                egui::pos2(rect.center().x, rect.top() + 16.0),
-                                egui::vec2(64.0, 32.0),
-                            );
-                            ui.painter().rect_filled(pill, 16.0, s.secondary_container);
-                        }
                         let icon_rect = egui::Rect::from_center_size(
-                            egui::pos2(rect.center().x, rect.top() + 16.0),
+                            egui::pos2(rect.center().x, rect.top() + 15.0),
                             egui::vec2(24.0, 24.0),
                         );
                         theme::paint_tab_icon(ui.painter(), tab, icon_rect, icon_color);
                         ui.painter().text(
-                            egui::pos2(rect.center().x, rect.top() + 36.0),
+                            egui::pos2(rect.center().x, rect.top() + 34.0),
                             egui::Align2::CENTER_TOP,
                             tab.label(),
                             egui::FontId::proportional(11.0),
                             label_color,
                         );
                         if resp.hovered() {
-                            ui.painter().rect_filled(
-                                rect,
-                                12.0,
-                                s.on_surface.gamma_multiply(0.06),
-                            );
+                            ui.painter().rect_filled(rect, 12.0, s.on_surface.gamma_multiply(0.06));
                         }
                     }
                 });
@@ -180,9 +191,10 @@ impl eframe::App for RelayApp {
                     Tab::Dashboard => self.dash.ui(
                         ui,
                         &self.engine,
-                        &self.store,
+                        &mut self.store,
                         &self.auth,
                         &mut self.tab,
+                        self.mc_version.as_deref(),
                     ),
                     Tab::Servers => self.servers.ui(
                         ui,
@@ -190,14 +202,12 @@ impl eframe::App for RelayApp {
                         &mut self.dash,
                         &self.engine,
                         &mut self.net,
-                        &mut flags,
+                        &self.auth,
                         &mut self.tab,
+                        self.mc_version.as_deref(),
                     ),
-                    Tab::Accounts => screens::accounts::ui(ui, &mut self.auth, &mut flags),
+                    Tab::Accounts => screens::accounts::ui(ui, &mut self.auth),
                     Tab::Logs => {
-                        if flags.clear_logs {
-                            self.logs.clear_view();
-                        }
                         self.logs_ui.ui(ui, &mut self.logs, &self.store.settings);
                     }
                     Tab::Settings => {
@@ -206,9 +216,8 @@ impl eframe::App for RelayApp {
                 }
             });
 
-        if flags.about {
-            self.about_open = true;
-        }
+        self.overflow_menu(ctx);
+
         if self.about_open {
             let mut open = self.about_open;
             egui::Window::new("About")
@@ -249,59 +258,103 @@ impl eframe::App for RelayApp {
         // Repaint cadence: engine poll interval (bounded), or faster while
         // workers are visibly active.
         let mut repaint = self.store.settings.poll_interval_ms.max(250) as u64;
-        if self.auth.dialog.open || self.net.scanning || self.auth.op_busy {
-            repaint = repaint.min(400);
+        if self.auth.dialog.open
+            || self.net.scanning
+            || self.auth.op_busy
+            || self.dash.busy
+            || self.overflow_open
+        {
+            repaint = repaint.min(300);
         }
         ctx.request_repaint_after(Duration::from_millis(repaint));
     }
 }
 
 impl RelayApp {
-    /// Large Material top app bar: big title plus per-screen actions.
-    fn app_bar(&mut self, ctx: &egui::Context, flags: &mut Actions) {
+    /// Header: overflow menu button on its own row, large title beneath —
+    /// the reference app's compact two-row app bar.
+    fn app_bar(&mut self, ctx: &egui::Context) {
         let s = theme::scheme();
         let title = match self.tab {
             Tab::Dashboard => "Bedrock Relay Client",
             other => other.label(),
         };
+        let mut dots: Option<egui::Rect> = None;
         egui::TopBottomPanel::top("appbar")
             .frame(
                 egui::Frame::none()
                     .fill(s.background)
-                    .inner_margin(egui::Margin::symmetric(18.0, 12.0)),
+                    .inner_margin(egui::Margin::symmetric(18.0, 10.0)),
             )
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(title).strong().size(26.0).color(s.on_background));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        match self.tab {
-                            Tab::Dashboard => {
-                                if theme::icon_button(ui, theme::ActionIcon::Dots).clicked() {
-                                    flags.about = true;
-                                }
-                            }
-                            Tab::Servers => {
-                                if theme::icon_button(ui, theme::ActionIcon::Add).clicked() {
-                                    flags.add_server = true;
-                                }
-                                if theme::icon_button(ui, theme::ActionIcon::Refresh).clicked() {
-                                    flags.scan_lan = true;
-                                }
-                            }
-                            Tab::Accounts => {
-                                if theme::icon_button(ui, theme::ActionIcon::Add).clicked() {
-                                    flags.add_account = true;
-                                }
-                            }
-                            Tab::Logs => {
-                                if theme::icon_button(ui, theme::ActionIcon::Clear).clicked() {
-                                    flags.clear_logs = true;
-                                }
-                            }
-                            Tab::Settings => {}
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let resp = theme::icon_button(ui, theme::ActionIcon::Dots);
+                    if resp.clicked() {
+                        self.overflow_open = !self.overflow_open;
+                    }
+                    dots = Some(resp.rect);
+                });
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(title)
+                        .strong()
+                        .size(27.0)
+                        .color(s.on_background),
+                );
+            });
+        if let Some(rect) = dots {
+            self.overflow_pos = Some(rect.left_bottom() + egui::vec2(0.0, 8.0));
+        }
+    }
+
+    /// Overflow (⋮) popup: Servers + About.
+    fn overflow_menu(&mut self, ctx: &egui::Context) {
+        if !self.overflow_open {
+            return;
+        }
+        let Some(anchor) = self.overflow_pos else {
+            self.overflow_open = false;
+            return;
+        };
+        let s = theme::scheme();
+        let size = egui::vec2(196.0, 92.0);
+        // Right-aligned under the ⋮ button, never overflowing the screen.
+        let origin = egui::pos2(
+            (ctx.screen_rect().right() - 14.0 - size.x).max(8.0),
+            anchor.y,
+        );
+        let rect = egui::Rect::from_min_size(origin, size);
+
+        // Click outside closes the menu.
+        let clicked = ctx.input(|i| i.pointer.any_click());
+        if clicked {
+            if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
+                if !rect.contains(p) {
+                    self.overflow_open = false;
+                    return;
+                }
+            }
+        }
+
+        egui::Area::new(egui::Id::new("overflow_menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(origin)
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(s.surface_container_high)
+                    .rounding(12.0)
+                    .inner_margin(egui::Margin::symmetric(8.0, 8.0))
+                    .show(ui, |ui| {
+                        ui.set_min_width(size.x - 16.0);
+                        if theme::text_button(ui, "Servers").clicked() {
+                            self.tab = Tab::Servers;
+                            self.overflow_open = false;
+                        }
+                        if theme::text_button(ui, "About").clicked() {
+                            self.about_open = true;
+                            self.overflow_open = false;
                         }
                     });
-                });
             });
     }
 }

@@ -40,6 +40,13 @@ pub struct Settings {
     /// Minimum level shown in the Logs screen: debug | info | warn | error.
     pub log_level: String,
     pub auto_scroll: bool,
+    /// Last Connect target (so the button keeps working across restarts).
+    #[serde(default)]
+    pub last_host: String,
+    #[serde(default)]
+    pub last_port: u16,
+    #[serde(default)]
+    pub last_local: u16,
 }
 
 impl Default for Settings {
@@ -50,6 +57,9 @@ impl Default for Settings {
             low_power: false,
             log_level: "debug".to_string(),
             auto_scroll: true,
+            last_host: String::new(),
+            last_port: 0,
+            last_local: 0,
         }
     }
 }
