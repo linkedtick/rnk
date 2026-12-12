@@ -107,7 +107,7 @@ impl NetUi {
                 .join(", ");
             relay_engine::log_info!(
                 "net",
-                "ping → {addr_list} (RakNet unconnected ping, {} address(es), {} ms each)",
+                "ping -> {addr_list} (RakNet unconnected ping, {} address(es), {} ms each)",
                 addrs.len(),
                 per.as_millis()
             );

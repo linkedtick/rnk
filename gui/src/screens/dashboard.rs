@@ -62,7 +62,7 @@ impl DashState {
                                 format!(
                                     "The relay started, but Minecraft couldn't be opened \
                                      automatically:\n{e}\n\nOpen Minecraft from your home \
-                                     screen — the LAN entry appears under Friends → LAN Games."
+                                     screen — the LAN entry appears under Friends > LAN Games."
                                 ),
                             ));
                         }
@@ -319,7 +319,7 @@ impl DashState {
             };
             ui.label(
                 egui::RichText::new(format!(
-                    "Relay running → {target}\nIn Minecraft: Friends → LAN Games → {}",
+                    "Relay running · {target}\nIn Minecraft: Friends > LAN Games > {}",
                     relay_engine::protocol::RELAY_MOTD_NAME
                 ))
                 .size(13.0)
@@ -328,21 +328,12 @@ impl DashState {
 
             // LAN readiness — everything that previously only existed in
             // the Logs ring, surfaced where the user actually looks.
-            let mut problems: Vec<&str> = Vec::new();
-            if !status.lan_port_bound {
-                problems.push("advertisement not running on :19132");
-            }
-            if !status.lan_multicast_joined {
-                problems.push("multicast group not joined");
-            }
-            if !crate::mc_detect::multicast_lock_held() {
-                problems.push("Wi-Fi multicast lock unavailable");
-            }
             ui.add_space(4.0);
-            if problems.is_empty() {
-                // The answered-ping counter is the decisive diagnostic for
-                // "Minecraft shows no LAN server": >0 means pings arrive and
-                // the problem is downstream;0 means nothing is received.
+            // The answered-ping counter is ALWAYS visible while running —
+            // it is the decisive diagnostic for "Minecraft shows no LAN
+            // server": >0 = pings arrive,0 = nothing is received.
+            let advertise_on = store.settings.lan_advertise;
+            if advertise_on {
                 ui.label(
                     egui::RichText::new(format!(
                         "LAN advertisement active on :19132 — {} ping(s) answered",
@@ -352,6 +343,31 @@ impl DashState {
                     .color(s.on_surface_variant),
                 );
             } else {
+                ui.label(
+                    egui::RichText::new(
+                        "LAN advertisement module is off — Minecraft will not see this relay",
+                    )
+                    .size(13.0)
+                    .color(theme::palette::WARNING),
+                );
+            }
+            let mut problems: Vec<String> = Vec::new();
+            if !status.lan_port_bound {
+                problems.push("advertisement socket not bound".into());
+            }
+            if !status.lan_multicast_joined {
+                problems.push("multicast group not joined".into());
+            }
+            if !store.settings.multicast_lock {
+                problems.push("Wi-Fi multicast lock module is off".into());
+            } else if !crate::mc_detect::multicast_lock_held() {
+                problems.push(format!(
+                    "Wi-Fi multicast lock unavailable ({})",
+                    crate::mc_detect::multicast_lock_error()
+                        .unwrap_or_else(|| "not acquired".into())
+                ));
+            }
+            if !problems.is_empty() {
                 ui.label(
                     egui::RichText::new(format!("LAN discovery may fail: {}", problems.join(", ")))
                         .size(13.0)

@@ -373,14 +373,29 @@ pub fn multicast_lock_held() -> bool {
     MULTICAST_LOCK_HELD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Why the last acquire attempt failed (`None` when held or never tried)
+/// — the Dashboard shows this instead of a bare "unavailable".
+static MULTICAST_LOCK_ERR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn multicast_lock_error() -> Option<String> {
+    MULTICAST_LOCK_ERR
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+}
+
 /// Acquires the Android Wi-Fi multicast lock — without it the driver drops
 /// the multicast LAN pings Minecraft sends, and the relay's advertisement
 /// (plus our own LAN scan) never sees them. Non-fatal when it fails.
 pub fn acquire_multicast_lock() -> Result<(), String> {
     if MULTICAST_LOCK.with(|l| l.borrow().is_some()) {
+        MULTICAST_LOCK_HELD.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(mut g) = MULTICAST_LOCK_ERR.lock() {
+            *g = None;
+        }
         return Ok(());
     }
-    with_activity(|env, activity| {
+    let out = with_activity(|env, activity| {
         let svc = env
             .new_string("wifi")
             .map_err(|e| format!("string: {e}"))?;
@@ -422,7 +437,15 @@ pub fn acquire_multicast_lock() -> Result<(), String> {
         MULTICAST_LOCK.with(|l| *l.borrow_mut() = Some(global));
         MULTICAST_LOCK_HELD.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(())
-    })
+    });
+    if let Ok(mut g) = MULTICAST_LOCK_ERR.lock() {
+        *g = if out.is_err() {
+            out.clone().err()
+        } else {
+            None
+        };
+    }
+    out
 }
 
 // ------------------------------------------------------------- wake lock
@@ -505,6 +528,9 @@ pub fn release_wake_lock() {
 /// Releases the multicast lock (no-op when not held).
 pub fn release_multicast_lock() {
     MULTICAST_LOCK_HELD.store(false, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut g) = MULTICAST_LOCK_ERR.lock() {
+        *g = None;
+    }
     let Some(lock) = MULTICAST_LOCK.with(|l| l.borrow_mut().take()) else {
         return;
     };
