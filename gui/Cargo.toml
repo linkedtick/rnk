@@ -20,6 +20,9 @@ eframe = { version = "0.29", default-features = false, features = [
     "android-native-activity",
 ] }
 egui = "0.29"
+# PNG decoding for the Minecraft app icon (same dependency as the supplied
+# nibiru_rust_dashboard source).
+image = { version = "0.25", default-features = false, features = ["png"] }
 winit = "0.30"
 log = "0.4"
 android_logger = "0.11"

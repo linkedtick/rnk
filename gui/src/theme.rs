@@ -1,6 +1,9 @@
-//! Material 3 look-and-feel matching the reference app (ProtoHax):
-//! dynamic-ish M3 color roles, card styling, and the bottom navigation
-//! iconography — all drawn with egui primitives (no external assets).
+//! Main-menu look-and-feel: the palette, cards and vector iconography of the
+//! supplied `nibiru_rust_dashboard` source (dark charcoal + deep purple,
+//! minimalist Material style), ported to the app's shared `Scheme` role map
+//! so every screen (Dashboard, Logs, Accounts, Servers, Settings) paints with
+//! the same colors. All glyphs are drawn with egui primitives (no assets
+//! except the Minecraft icon PNG loaded by the Dashboard).
 
 use std::sync::Mutex;
 
@@ -8,7 +11,8 @@ use eframe::egui;
 
 use crate::screens::Tab;
 
-/// Material 3 color roles the UI draws with.
+/// Color roles the UI draws with (nibiru palette mapped onto M3-style names
+/// so existing screens keep working unchanged).
 #[derive(Clone, Copy)]
 pub struct Scheme {
     pub primary: egui::Color32,
@@ -37,28 +41,51 @@ const fn rgb(hex: u32) -> egui::Color32 {
     egui::Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
+/// Nibiru palette (verbatim from `nibiru_rust_dashboard`).
+pub mod palette {
+    use super::rgb;
+    /// Near-black background.
+    pub const BACKGROUND: egui::Color32 = rgb(0x131016);
+    /// Charcoal-purple card fill.
+    pub const CARD: egui::Color32 = rgb(0x29232D);
+    /// Card edge / secondary surface.
+    pub const CARD_EDGE: egui::Color32 = rgb(0x2F2833);
+    /// Bottom navigation fill.
+    pub const NAV: egui::Color32 = rgb(0x27202A);
+    /// Deep purple accent (Connect, pill, hovers).
+    pub const PURPLE: egui::Color32 = rgb(0x69397F);
+    /// Primary text.
+    pub const TEXT: egui::Color32 = rgb(0xF2EDF4);
+    /// Secondary text.
+    pub const SECONDARY: egui::Color32 = rgb(0xC4BCC8);
+    /// Warning / sign-in pink.
+    pub const WARNING: egui::Color32 = rgb(0xE177BE);
+    /// Dark stroke used inside the warning glyph.
+    pub const ICON_DARK: egui::Color32 = rgb(0x372334);
+}
+
 pub fn dark() -> Scheme {
     Scheme {
-        primary: rgb(0xD0BCFF),
-        on_primary: rgb(0x381E72),
-        primary_container: rgb(0x4F378B),
-        on_primary_container: rgb(0xEADDFF),
-        secondary_container: rgb(0x4A4458),
-        on_secondary_container: rgb(0xE8DEF8),
-        tertiary_container: rgb(0x625B71),
-        on_tertiary_container: rgb(0xE8DEF8),
-        background: rgb(0x1C1B1F),
-        on_background: rgb(0xE6E0E9),
-        surface: rgb(0x1C1B1F),
-        surface_container: rgb(0x211F26),
-        surface_container_high: rgb(0x2B2930),
-        on_surface: rgb(0xE6E0E9),
-        on_surface_variant: rgb(0xCAC4D0),
-        outline: rgb(0x938F99),
-        outline_variant: rgb(0x49454F),
-        error: rgb(0xF2B8B5),
-        on_error_container: rgb(0xF9DEDC),
-        error_container: rgb(0x8C1D18),
+        primary: palette::PURPLE,
+        on_primary: palette::TEXT,
+        primary_container: palette::PURPLE,
+        on_primary_container: palette::TEXT,
+        secondary_container: palette::CARD_EDGE,
+        on_secondary_container: palette::SECONDARY,
+        tertiary_container: palette::PURPLE,
+        on_tertiary_container: palette::TEXT,
+        background: palette::BACKGROUND,
+        on_background: palette::TEXT,
+        surface: palette::BACKGROUND,
+        surface_container: palette::CARD,
+        surface_container_high: palette::CARD_EDGE,
+        on_surface: palette::TEXT,
+        on_surface_variant: palette::SECONDARY,
+        outline: rgb(0x9A92A2),
+        outline_variant: palette::CARD_EDGE,
+        error: palette::WARNING,
+        on_error_container: palette::TEXT,
+        error_container: palette::ICON_DARK,
     }
 }
 
@@ -88,27 +115,27 @@ pub fn light() -> Scheme {
 }
 
 static SCHEME: Mutex<Scheme> = Mutex::new(Scheme {
-    // Placeholder until the first apply_theme call; dark M3 baseline.
-    primary: rgb(0xD0BCFF),
-    on_primary: rgb(0x381E72),
-    primary_container: rgb(0x4F378B),
-    on_primary_container: rgb(0xEADDFF),
-    secondary_container: rgb(0x4A4458),
-    on_secondary_container: rgb(0xE8DEF8),
-    tertiary_container: rgb(0x625B71),
-    on_tertiary_container: rgb(0xE8DEF8),
-    background: rgb(0x1C1B1F),
-    on_background: rgb(0xE6E0E9),
-    surface: rgb(0x1C1B1F),
-    surface_container: rgb(0x211F26),
-    surface_container_high: rgb(0x2B2930),
-    on_surface: rgb(0xE6E0E9),
-    on_surface_variant: rgb(0xCAC4D0),
-    outline: rgb(0x938F99),
-    outline_variant: rgb(0x49454F),
-    error: rgb(0xF2B8B5),
-    on_error_container: rgb(0xF9DEDC),
-    error_container: rgb(0x8C1D18),
+    // Placeholder until the first apply_theme call; nibiru dark baseline.
+    primary: rgb(0x69397F),
+    on_primary: rgb(0xF2EDF4),
+    primary_container: rgb(0x69397F),
+    on_primary_container: rgb(0xF2EDF4),
+    secondary_container: rgb(0x2F2833),
+    on_secondary_container: rgb(0xC4BCC8),
+    tertiary_container: rgb(0x69397F),
+    on_tertiary_container: rgb(0xF2EDF4),
+    background: rgb(0x131016),
+    on_background: rgb(0xF2EDF4),
+    surface: rgb(0x131016),
+    surface_container: rgb(0x29232D),
+    surface_container_high: rgb(0x2F2833),
+    on_surface: rgb(0xF2EDF4),
+    on_surface_variant: rgb(0xC4BCC8),
+    outline: rgb(0x9A92A2),
+    outline_variant: rgb(0x2F2833),
+    error: rgb(0xE177BE),
+    on_error_container: rgb(0xF2EDF4),
+    error_container: rgb(0x372334),
 });
 
 pub fn scheme() -> Scheme {
@@ -119,31 +146,39 @@ pub fn set_scheme(s: Scheme) {
     *SCHEME.lock().unwrap_or_else(|e| e.into_inner()) = s;
 }
 
-/// Applies the M3 dark/light palette to egui visuals and stores the role
-/// map the screens paint with.
+/// Applies the nibiru dark palette to egui visuals and stores the role map
+/// the screens paint with (mirrors `NibiruApp::update`'s `set_visuals`).
 pub fn apply_theme(ctx: &egui::Context, dark_theme: bool) {
     let s = if dark_theme { dark() } else { light() };
     set_scheme(s);
 
     let mut visuals = if dark_theme {
-        egui::Visuals::dark()
+        let mut v = egui::Visuals::dark();
+        v.panel_fill = palette::BACKGROUND;
+        v.window_fill = palette::CARD;
+        v.override_text_color = Some(palette::TEXT);
+        v.widgets.noninteractive.bg_fill = palette::CARD;
+        v.widgets.inactive.bg_fill = palette::CARD;
+        v.widgets.hovered.bg_fill = palette::PURPLE;
+        v.widgets.active.bg_fill = palette::PURPLE;
+        v.popup_shadow = egui::epaint::Shadow::NONE;
+        v.window_shadow = egui::epaint::Shadow::NONE;
+        v
     } else {
-        egui::Visuals::light()
+        let mut v = egui::Visuals::light();
+        v.panel_fill = s.surface_container;
+        v.window_fill = s.surface_container_high;
+        v.override_text_color = Some(s.on_surface);
+        v.widgets.noninteractive.bg_fill = s.surface_container_high;
+        v.widgets.inactive.bg_fill = s.surface_container_high;
+        v.widgets.hovered.bg_fill = s.primary_container;
+        v.widgets.active.bg_fill = s.primary;
+        v.popup_shadow = egui::epaint::Shadow::NONE;
+        v.window_shadow = egui::epaint::Shadow::NONE;
+        v
     };
-    visuals.panel_fill = s.surface_container;
-    visuals.window_fill = s.surface_container_high;
-    visuals.extreme_bg_color = if dark_theme { rgb(0x16151A) } else { rgb(0xE8E2EC) };
-    visuals.faint_bg_color = s.surface_container_high;
-    visuals.override_text_color = Some(s.on_surface);
     visuals.selection.bg_fill = s.primary;
     visuals.selection.stroke = egui::Stroke::new(1.0, s.on_primary);
-    visuals.widgets.noninteractive.bg_fill = s.surface_container_high;
-    visuals.widgets.inactive.bg_fill = s.surface_container_high;
-    visuals.widgets.inactive.weak_bg_fill = s.surface_container_high;
-    visuals.widgets.hovered.bg_fill = s.surface_container_high;
-    visuals.widgets.active.bg_fill = s.primary_container;
-    visuals.popup_shadow = egui::epaint::Shadow::NONE;
-    visuals.window_shadow = egui::epaint::Shadow::NONE;
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
@@ -154,35 +189,30 @@ pub fn apply_theme(ctx: &egui::Context, dark_theme: bool) {
     ctx.set_style(style);
 }
 
-/// Material card: rounded12, surface-container fill,15dp inner padding,
-/// full available width with the reference's18/10 outer gutter.
+/// Nibiru card frame: charcoal-purple fill, hairline edge, radius17,16dp
+/// padding, full available width (the central panel provides the12dp gutter).
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
-    let avail = ui.available_width();
     ui.add_space(10.0);
-    let r = ui.horizontal(|ui| {
-        ui.add_space(18.0);
-        ui.set_min_width((avail - 36.0).max(160.0));
-        egui::Frame::none()
-            .fill(scheme().surface_container)
-            .rounding(16.0)
-            .inner_margin(egui::Margin::symmetric(16.0, 16.0))
-            .show(ui, add)
-    });
-    r.inner
+    egui::Frame::none()
+        .fill(scheme().surface_container)
+        .stroke(egui::Stroke::new(0.7, scheme().outline_variant))
+        .rounding(17.0)
+        .inner_margin(egui::Margin::same(16.0))
+        .show(ui, add)
 }
 
-/// Text button in the M3 text-button style (primary color, no fill).
+/// Flat text button (transparent fill, secondary label; the global visuals
+/// give it a purple hover).
 pub fn text_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let s = scheme();
     ui.add(
-        egui::Button::new(egui::RichText::new(label).color(s.primary).size(14.0))
+        egui::Button::new(egui::RichText::new(label).color(s.on_surface_variant).size(14.0))
             .fill(egui::Color32::TRANSPARENT),
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Filled tonal button (primary-container) used for the FAB and primary
-/// actions.
+/// Filled purple button (primary-container) for the primary actions.
 pub fn tonal_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let s = scheme();
     ui.add(
@@ -190,176 +220,238 @@ pub fn tonal_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
             .fill(s.primary_container)
             .rounding(16.0),
     )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Draws one of the five navigation icons inside `rect`.
-pub fn paint_tab_icon(painter: &egui::Painter, tab: Tab, rect: egui::Rect, color: egui::Color32) {
-    let stroke = egui::Stroke::new(2.0, color);
-    let c = rect.center();
-    let (w, h) = (rect.width() * 0.44, rect.height() * 0.44);
+/// Nibiru tab iconography (home / document / people / gear) drawn inside
+/// `rect`; `selected` switches the home glyph to its filled form.
+pub fn paint_tab_icon(
+    painter: &egui::Painter,
+    tab: Tab,
+    rect: egui::Rect,
+    color: egui::Color32,
+    selected: bool,
+) {
+    let s = egui::Stroke::new(2.0, color);
     match tab {
-        Tab::Dashboard => {
-            // House: roof + body.
-            let roof = vec![
-                egui::pos2(c.x - w, c.y),
-                egui::pos2(c.x, c.y - h),
-                egui::pos2(c.x + w, c.y),
-            ];
-            painter.add(egui::epaint::PathShape::line(roof, stroke));
-            painter.rect_stroke(
-                egui::Rect::from_center_size(
-                    egui::pos2(c.x, c.y + h * 0.35),
-                    egui::vec2(w * 1.5, h * 1.1),
-                ),
-                2.0,
-                stroke,
+        Tab::Dashboard => home_icon(painter, rect, color, selected),
+        Tab::Logs => {
+            let r = rect.shrink(5.0);
+            painter.rect_stroke(r, egui::Rounding::same(2.0), s);
+            for y in [r.top() + 7.0, r.top() + 13.0, r.top() + 19.0] {
+                painter.line_segment(
+                    [egui::pos2(r.left() + 5.0, y), egui::pos2(r.right() - 5.0, y)],
+                    s,
+                );
+            }
+        }
+        Tab::Accounts => {
+            painter.circle_stroke(
+                egui::pos2(rect.center().x - 5.0, rect.top() + 9.0),
+                5.0,
+                s,
             );
+            painter.circle_stroke(
+                egui::pos2(rect.center().x + 8.0, rect.top() + 11.0),
+                4.0,
+                s,
+            );
+            painter.add(egui::epaint::Shape::line(
+                vec![
+                    egui::pos2(rect.left() + 3.0, rect.bottom() - 5.0),
+                    egui::pos2(rect.left() + 5.0, rect.bottom() - 12.0),
+                    egui::pos2(rect.center().x - 5.0, rect.bottom() - 15.0),
+                    egui::pos2(rect.center().x + 2.0, rect.bottom() - 12.0),
+                    egui::pos2(rect.center().x + 4.0, rect.bottom() - 5.0),
+                ],
+                s,
+            ));
+            painter.add(egui::epaint::Shape::line(
+                vec![
+                    egui::pos2(rect.center().x + 4.0, rect.bottom() - 11.0),
+                    egui::pos2(rect.right() - 2.0, rect.bottom() - 6.0),
+                ],
+                s,
+            ));
+        }
+        Tab::Settings => {
+            painter.circle_stroke(rect.center(), 8.0, s);
+            painter.circle_filled(rect.center(), 3.0, color);
+            for angle in 0..8 {
+                let a = angle as f32 * std::f32::consts::TAU / 8.0;
+                let inner = rect.center() + egui::vec2(a.cos(), a.sin()) * 10.0;
+                let outer = rect.center() + egui::vec2(a.cos(), a.sin()) * 14.0;
+                painter.line_segment([inner, outer], egui::Stroke::new(3.0, color));
+            }
         }
         Tab::Servers => {
             // Server rack: two stacked units with status dots.
+            let c = rect.center();
+            let (w, h) = (rect.width() * 0.44, rect.height() * 0.44);
             let unit_h = h * 0.7;
             for i in 0..2 {
                 let r = egui::Rect::from_center_size(
                     egui::pos2(c.x, c.y - h * 0.55 + i as f32 * (unit_h + 3.0)),
                     egui::vec2(w * 2.0, unit_h),
                 );
-                painter.rect_stroke(r, 3.0, stroke);
-                painter.circle_filled(
-                    egui::pos2(r.left() + 6.0, r.center().y),
-                    1.6,
-                    color,
-                );
-            }
-        }
-        Tab::Accounts => {
-            // Person: head + shoulders.
-            painter.circle_stroke(
-                egui::pos2(c.x, c.y - h * 0.45),
-                w * 0.42,
-                stroke,
-            );
-            painter.add(egui::epaint::PathShape::line(
-                vec![
-                    egui::pos2(c.x - w * 0.75, c.y + h * 0.85),
-                    egui::pos2(c.x - w * 0.45, c.y + h * 0.15),
-                    egui::pos2(c.x + w * 0.45, c.y + h * 0.15),
-                    egui::pos2(c.x + w * 0.75, c.y + h * 0.85),
-                ],
-                stroke,
-            ));
-        }
-        Tab::Logs => {
-            // Document with lines.
-            let r = egui::Rect::from_center_size(c, egui::vec2(w * 1.7, h * 2.0));
-            painter.rect_stroke(r, 2.0, stroke);
-            for i in 0..3 {
-                let y = r.top() + 5.0 + i as f32 * 5.0;
-                painter.line_segment(
-                    [egui::pos2(r.left() + 4.0, y), egui::pos2(r.right() - 4.0, y)],
-                    stroke,
-                );
-            }
-        }
-        Tab::Settings => {
-            // Sliders: three lines with knobs.
-            for i in 0..3 {
-                let y = c.y - h * 0.7 + i as f32 * (h * 0.7);
-                painter.line_segment(
-                    [egui::pos2(c.x - w, y), egui::pos2(c.x + w, y)],
-                    stroke,
-                );
-                let kx = c.x + match i {
-                    0 => -w * 0.3,
-                    1 => w * 0.45,
-                    _ => -w * 0.05,
-                };
-                painter.circle_filled(egui::pos2(kx, y), 3.2, color);
+                painter.rect_stroke(r, 3.0, s);
+                painter.circle_filled(egui::pos2(r.left() + 6.0, r.center().y), 1.6, color);
             }
         }
     }
 }
 
-/// Small filled dot used for status chips.
-pub fn status_dot(painter: &egui::Painter, pos: egui::Pos2, color: egui::Color32, radius: f32) {
-    painter.circle_filled(pos, radius, color);
-}
-
-/// Chain/link glyph for the Connect FAB (two interlocking oval links).
-pub fn chain_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
-    let stroke = egui::Stroke::new(2.2, color);
+/// Nibiru home glyph: outlined or filled depending on selection.
+fn home_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32, filled: bool) {
     let c = rect.center();
-    let a = rect.width() * 0.34; // ellipse semi-major
-    let b = rect.width() * 0.17; // ellipse semi-minor
-    let rot: f32 = std::f32::consts::FRAC_PI_4; //45 degrees
-    let (sr, cr) = (rot.sin(), rot.cos());
-    let oval = |center: egui::Pos2, scale: f32| -> Vec<egui::Pos2> {
-        (0..=26)
-            .map(|i| {
-                let t = i as f32 / 26.0 * std::f32::consts::TAU;
-                let (ex, ey) = (a * scale * t.cos(), b * scale * t.sin());
-                let (rx, ry) = (ex * cr - ey * sr, ex * sr + ey * cr);
-                egui::pos2(center.x + rx, center.y + ry)
-            })
-            .collect()
-    };
-    let off = a * 0.62;
-    let (dx, dy) = (off * cr, off * sr);
-    painter.add(egui::epaint::PathShape::line(
-        oval(egui::pos2(c.x - dx, c.y - dy), 1.0),
-        stroke,
-    ));
-    painter.add(egui::epaint::PathShape::line(
-        oval(egui::pos2(c.x + dx, c.y + dy), 1.0),
-        stroke,
-    ));
+    let roof = vec![
+        egui::pos2(c.x, rect.top() + 2.0),
+        egui::pos2(rect.right() - 2.0, c.y - 1.0),
+        egui::pos2(rect.left() + 2.0, c.y - 1.0),
+    ];
+    if filled {
+        painter.add(egui::epaint::Shape::convex_polygon(
+            roof,
+            color,
+            egui::Stroke::NONE,
+        ));
+        painter.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(rect.left() + 6.0, c.y - 1.0),
+                egui::pos2(rect.right() - 6.0, rect.bottom() - 2.0),
+            ),
+            1.0,
+            color,
+        );
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(c.x - 3.0, rect.bottom() - 11.0),
+                egui::vec2(6.0, 9.0),
+            ),
+            0.5,
+            rgb(0x492D50),
+        );
+    } else {
+        painter.add(egui::epaint::Shape::closed_line(
+            roof,
+            egui::Stroke::new(2.0, color),
+        ));
+        painter.line_segment(
+            [
+                egui::pos2(rect.left() + 5.0, c.y - 1.0),
+                egui::pos2(rect.left() + 5.0, rect.bottom() - 2.0),
+            ],
+            egui::Stroke::new(2.0, color),
+        );
+        painter.line_segment(
+            [
+                egui::pos2(rect.right() - 5.0, c.y - 1.0),
+                egui::pos2(rect.right() - 5.0, rect.bottom() - 2.0),
+            ],
+            egui::Stroke::new(2.0, color),
+        );
+        painter.line_segment(
+            [
+                egui::pos2(rect.left() + 5.0, rect.bottom() - 2.0),
+                egui::pos2(rect.right() - 5.0, rect.bottom() - 2.0),
+            ],
+            egui::Stroke::new(2.0, color),
+        );
+    }
 }
 
-/// Simplified Minecraft grass-block icon (isometric cube) for the
-/// Detected Application card — drawn with primitives, no assets.
-pub fn grass_block_icon(painter: &egui::Painter, rect: egui::Rect) {
-    let cx = rect.center().x;
-    let top = rect.top() + rect.height() * 0.06;
-    let hw = rect.width() * 0.46;
-    let hh = rect.height() * 0.22;
-    let face = rect.height() * 0.40;
-    let mid_y = top + hh;
+/// Nibiru warning glyph: pink triangle with a dark exclamation mark.
+pub fn warning_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let c = rect.center();
+    let points = vec![
+        egui::pos2(c.x, rect.top() + 1.0),
+        egui::pos2(rect.right() - 1.0, rect.bottom() - 1.0),
+        egui::pos2(rect.left() + 1.0, rect.bottom() - 1.0),
+    ];
+    painter.add(egui::epaint::Shape::convex_polygon(
+        points,
+        color,
+        egui::Stroke::NONE,
+    ));
+    painter.line_segment(
+        [
+            egui::pos2(c.x, c.y - 7.0),
+            egui::pos2(c.x, c.y + 3.0),
+        ],
+        egui::Stroke::new(2.5, palette::ICON_DARK),
+    );
+    painter.circle_filled(egui::pos2(c.x, c.y + 9.0), 1.7, palette::ICON_DARK);
+}
 
-    // Left face (darker dirt).
-    painter.add(egui::epaint::PathShape {
-        points: vec![
-            egui::pos2(cx - hw, mid_y),
-            egui::pos2(cx, mid_y + hh),
-            egui::pos2(cx, mid_y + hh + face),
-            egui::pos2(cx - hw, mid_y + face),
+/// Nibiru isometric grass block with restrained pixel detailing.
+pub fn grass_block_icon(painter: &egui::Painter, rect: egui::Rect) {
+    let x = rect.left() + 2.0;
+    let y = rect.top() + 4.0;
+    let w = rect.width() - 4.0;
+    let h = rect.height() - 8.0;
+    let top = vec![
+        egui::pos2(x + w * 0.50, y),
+        egui::pos2(x + w, y + h * 0.23),
+        egui::pos2(x + w * 0.50, y + h * 0.47),
+        egui::pos2(x, y + h * 0.23),
+    ];
+    let left = vec![
+        egui::pos2(x, y + h * 0.23),
+        egui::pos2(x + w * 0.50, y + h * 0.47),
+        egui::pos2(x + w * 0.50, y + h),
+        egui::pos2(x, y + h * 0.72),
+    ];
+    let right = vec![
+        egui::pos2(x + w * 0.50, y + h * 0.47),
+        egui::pos2(x + w, y + h * 0.23),
+        egui::pos2(x + w, y + h * 0.72),
+        egui::pos2(x + w * 0.50, y + h),
+    ];
+    painter.add(egui::epaint::Shape::convex_polygon(
+        top,
+        rgb(0x5CAE3E),
+        egui::Stroke::NONE,
+    ));
+    painter.add(egui::epaint::Shape::convex_polygon(
+        left,
+        rgb(0x704D30),
+        egui::Stroke::NONE,
+    ));
+    painter.add(egui::epaint::Shape::convex_polygon(
+        right,
+        rgb(0x4E3424),
+        egui::Stroke::NONE,
+    ));
+    for (dx, dy, color) in [
+        (0.16, 0.42, rgb(0x895E37)),
+        (0.32, 0.62, rgb(0x536F30)),
+        (0.17, 0.72, rgb(0x5C3E27)),
+        (0.68, 0.62, rgb(0x704C2B)),
+        (0.83, 0.46, rgb(0x3E5D2A)),
+    ] {
+        let px = x + w * dx;
+        let py = y + h * dy;
+        painter.rect_filled(
+            egui::Rect::from_min_size(egui::pos2(px, py), egui::vec2(4.0, 4.0)),
+            0.0,
+            color,
+        );
+    }
+}
+
+/// Nibiru link glyph for the Connect button (two interlocking rings).
+pub fn link_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let center = rect.center();
+    let stroke = egui::Stroke::new(2.4, color);
+    painter.circle_stroke(egui::pos2(center.x - 5.0, center.y + 4.0), 6.0, stroke);
+    painter.circle_stroke(egui::pos2(center.x + 5.0, center.y - 4.0), 6.0, stroke);
+    painter.line_segment(
+        [
+            egui::pos2(center.x - 4.0, center.y + 3.0),
+            egui::pos2(center.x + 4.0, center.y - 3.0),
         ],
-        closed: true,
-        fill: rgb(0x6D4C33),
-        stroke: egui::Stroke::NONE.into(),
-    });
-    // Right face (lighter dirt).
-    painter.add(egui::epaint::PathShape {
-        points: vec![
-            egui::pos2(cx + hw, mid_y),
-            egui::pos2(cx, mid_y + hh),
-            egui::pos2(cx, mid_y + hh + face),
-            egui::pos2(cx + hw, mid_y + face),
-        ],
-        closed: true,
-        fill: rgb(0x8D6547),
-        stroke: egui::Stroke::NONE.into(),
-    });
-    // Top face (grass).
-    painter.add(egui::epaint::PathShape {
-        points: vec![
-            egui::pos2(cx, top),
-            egui::pos2(cx + hw, mid_y),
-            egui::pos2(cx, mid_y + hh),
-            egui::pos2(cx - hw, mid_y),
-        ],
-        closed: true,
-        fill: rgb(0x77B255),
-        stroke: egui::Stroke::NONE.into(),
-    });
+        egui::Stroke::new(3.0, color),
+    );
 }
 
 /// Circle-with-check glyph for the signed-in account status card.
@@ -368,7 +460,7 @@ pub fn check_circle_icon(painter: &egui::Painter, rect: egui::Rect, color: egui:
     let r = rect.width().min(rect.height()) * 0.44;
     painter.circle_stroke(c, r, egui::Stroke::new(2.4, color));
     let (dx, dy) = (r * 0.52, r * 0.06);
-    painter.add(egui::epaint::PathShape::line(
+    painter.add(egui::epaint::Shape::line(
         vec![
             egui::pos2(c.x - dx, c.y - dy),
             egui::pos2(c.x - dx * 0.15, c.y + dy + r * 0.42),
@@ -378,7 +470,7 @@ pub fn check_circle_icon(painter: &egui::Painter, rect: egui::Rect, color: egui:
     ));
 }
 
-/// Arc spinner for the "Connecting…" FAB state.
+/// Arc spinner for the "Connecting…" button state.
 pub fn spinner(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32, angle: f32) {
     let c = rect.center();
     let r = rect.width().min(rect.height()) * 0.42;
@@ -388,10 +480,15 @@ pub fn spinner(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32, 
             egui::pos2(c.x + r * a.cos(), c.y + r * a.sin())
         })
         .collect();
-    painter.add(egui::epaint::PathShape::line(
+    painter.add(egui::epaint::Shape::line(
         pts,
         egui::Stroke::new(2.6, color),
     ));
+}
+
+/// Small filled dot used for status chips.
+pub fn status_dot(painter: &egui::Painter, pos: egui::Pos2, color: egui::Color32, radius: f32) {
+    painter.circle_filled(pos, radius, color);
 }
 
 /// App-bar action glyphs.
@@ -403,7 +500,7 @@ pub enum ActionIcon {
     Clear,
 }
 
-/// A circular icon-only button for the top app bar.
+/// A circular icon-only button (kept for future app-bar use).
 pub fn icon_button(ui: &mut egui::Ui, kind: ActionIcon) -> egui::Response {
     let s = scheme();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::click());
@@ -420,7 +517,6 @@ pub fn icon_button(ui: &mut egui::Ui, kind: ActionIcon) -> egui::Response {
             painter.line_segment([egui::pos2(c.x, c.y - 8.0), egui::pos2(c.x, c.y + 8.0)], stroke);
         }
         ActionIcon::Refresh => {
-            // Circular arrow: near-full circle + arrowhead.
             let r = 8.0;
             let pts: Vec<egui::Pos2> = (0..20)
                 .map(|i| {
@@ -429,22 +525,14 @@ pub fn icon_button(ui: &mut egui::Ui, kind: ActionIcon) -> egui::Response {
                     egui::pos2(c.x + r * a.cos(), c.y + r * a.sin())
                 })
                 .collect();
-            painter.add(egui::epaint::PathShape::line(pts, stroke));
-            // Arrowhead at the end of the arc.
+            painter.add(egui::epaint::Shape::line(pts, stroke));
             let a_end = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * 0.85;
             let end = egui::pos2(c.x + r * a_end.cos(), c.y + r * a_end.sin());
             let dir = egui::vec2(-a_end.sin(), a_end.cos());
-            let norm = egui::vec2(dir.x, dir.y);
-            let tip = end + norm * 5.0;
-            let wing = egui::vec2(-norm.y, norm.x) * 4.0;
-            painter.add(egui::epaint::PathShape::line(
-                vec![tip, end + wing],
-                stroke,
-            ));
-            painter.add(egui::epaint::PathShape::line(
-                vec![tip, end - wing],
-                stroke,
-            ));
+            let tip = end + dir * 5.0;
+            let wing = egui::vec2(-dir.y, dir.x) * 4.0;
+            painter.add(egui::epaint::Shape::line(vec![tip, end + wing], stroke));
+            painter.add(egui::epaint::Shape::line(vec![tip, end - wing], stroke));
         }
         ActionIcon::Dots => {
             for dx in [-7.0f32, 0.0, 7.0] {

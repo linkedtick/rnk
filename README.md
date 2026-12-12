@@ -1,7 +1,9 @@
-# Bedrock Relay Client
+# Nibiru Mobile Client
 
-A dark-themed Android main menu for a **Minecraft Bedrock Relay Client**, targeting
-**Minecraft 1.26.66 (Protocol 2225)** — written entirely in Rust. The whole UI is an
+The **Nibiru** Android main menu for a Minecraft Bedrock Relay Client, targeting
+**Minecraft 1.26.66 (Protocol 2225)** — written entirely in Rust. The UI follows the
+`nibiru_rust_dashboard` reference (dark charcoal + deep purple, minimalist Material
+cards) and is wired to the real Microsoft auth, package detection and relay engine. The whole UI is an
 [egui](https://github.com/emilk/egui)/eframe application hosted by an Android
 `NativeActivity`, and the UDP relay engine is linked **in-process** — no JNI boundary,
 no JSON round-trips on the hot path. All branding, artwork, and code here are original.
@@ -12,11 +14,13 @@ no JSON round-trips on the hot path. All branding, artwork, and code here are or
 
 ## Features
 
-- **Dashboard** — live connection card driven directly by engine state:
-  `IDLE → STARTING → RUNNING → STOPPING / ERROR` chips, listening address, peer count,
-  packet/byte counters, uptime, and real error text. Start/Stop/Ping with port
-  validation, plus one-tap quick targets from saved configurations. Ping performs a
-  **real RakNet unconnected ping** (measured RTT, server version, MOTD).
+- **Dashboard** — the nibiru reference layout: ⋮ overflow row (Servers, About),
+  the client title, a Microsoft account card reflecting the real sign-in state
+  (tap → Accounts), the Detected Application card with the **dynamically detected**
+  Minecraft version, and a purple Connect button in a dedicated strip directly above
+  the bottom navigation. Connect runs the real workflow — Microsoft auth →
+  Minecraft installed → supported version → server configured → relay start — with
+  loading/error states and repeat-request protection.
 - **Accounts** — add/remove account labels (offline or Microsoft *kind*) with an
   active highlight. **No credentials or tokens are ever stored or logged** — only
   id/kind/label/timestamp.
@@ -27,8 +31,9 @@ no JSON round-trips on the hot path. All branding, artwork, and code here are or
   chips, search, autoscroll, and clear.
 - **Settings** — dark/light theme with the brand accent, status poll interval, low
   power mode, log level, autoscroll — saved on change.
-- **Navigation** — bottom nav (Dashboard / Accounts / Configurations / Logs / Settings);
-  current screen survives process recreation via persisted state.
+- **Navigation** — fixed bottom nav with exactly four destinations
+  (Dashboard / Logs / Accounts / Settings); Servers and About live in the ⋮ overflow
+  menu; current screen survives process recreation via persisted state.
 
 ## Architecture
 
@@ -36,8 +41,12 @@ no JSON round-trips on the hot path. All branding, artwork, and code here are or
 gui/                          # eframe/egui application (the entire UI)
 ├── Cargo.toml                # eframe 0.29 (glow + android-native-activity), winit 0.30
 ├── src/main.rs               # desktop entry point
-├── src/lib.rs                # RelayApp: header, bottom nav, five screens,
-│                             #   #[no_mangle] android_main for NativeActivity
+├── src/lib.rs                # RelayApp: nibiru bottom nav + Connect strip panels,
+│                             #   central content, #[no_mangle] android_main
+├── src/theme.rs              # nibiru palette + vector iconography (warning,
+│                             #   grass block, link, tab icons)
+├── src/mc_detect.rs          # dynamic Minecraft version via PackageManager/JNI
+├── assets/minecraft_icon.png # app icon for the Detected Application card
 ├── src/engine.rs             # EngineHandle: worker thread for start/stop/ping;
 │                             #   status() is a direct in-memory Snapshot read
 ├── src/state.rs              # JSON persistence (accounts/configs/settings) +

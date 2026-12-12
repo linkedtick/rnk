@@ -1,7 +1,7 @@
-//! Dashboard — the reference layout: client title (in the app bar),
-//! Microsoft account card, Detected Application card, a large empty area,
-//! and the floating Connect button sitting just above the bottom
-//! navigation.
+//! Dashboard content — the nibiru reference cards: Microsoft account
+//! warning (or signed-in status) and the Detected Application card with the
+//! dynamically detected Minecraft version, plus inline connection status.
+//! The Connect button itself lives in the shell's bottom strip.
 
 use super::Tab;
 use crate::auth_ui::AuthUi;
@@ -132,7 +132,7 @@ impl DashState {
         }
     }
 
-    fn submit_stop(&mut self, engine: &EngineHandle) {
+    pub fn submit_stop(&mut self, engine: &EngineHandle) {
         if self.busy {
             return;
         }
@@ -144,6 +144,8 @@ impl DashState {
         }
     }
 
+    /// The Dashboard cards (nibiru geometry): Microsoft account card, then
+    /// the Detected Application card, then inline status messages.
     #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
@@ -153,144 +155,129 @@ impl DashState {
         auth: &AuthUi,
         nav: &mut Tab,
         mc_version: Option<&str>,
+        texture: Option<&egui::TextureHandle>,
     ) {
         let s = theme::scheme();
-        ui.add_space(2.0);
 
         // --- Microsoft account card (warning / signed-in status) ---
-        if auth.current().is_none() {
-            let inner = theme::card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
-                    let painter = ui.painter();
-                    let c = rect.center();
-                    let pts = vec![
-                        egui::pos2(c.x, c.y - 15.0),
-                        egui::pos2(c.x + 16.0, c.y + 13.0),
-                        egui::pos2(c.x - 16.0, c.y + 13.0),
-                    ];
-                    painter.add(egui::epaint::PathShape {
-                        points: pts.clone(),
-                        closed: true,
-                        fill: s.error,
-                        stroke: egui::Stroke::NONE.into(),
-                    });
-                    painter.text(
-                        egui::pos2(c.x, c.y + 4.0),
-                        egui::Align2::CENTER_CENTER,
-                        "!",
-                        egui::FontId::proportional(17.0),
-                        s.background,
-                    );
-                    ui.add_space(10.0);
-                    ui.vertical(|ui| {
+        let signed_in = auth.current().is_some();
+        let inner = theme::card(ui, |ui| {
+            ui.set_min_height(50.0);
+            ui.horizontal_centered(|ui| {
+                let (icon_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(42.0, 42.0), egui::Sense::hover());
+                if signed_in {
+                    theme::check_circle_icon(ui.painter(), icon_rect.shrink(2.0), s.primary);
+                } else {
+                    theme::warning_icon(ui.painter(), icon_rect.shrink(2.0), s.error);
+                }
+                ui.add_space(18.0);
+                ui.vertical(|ui| {
+                    if signed_in {
+                        let acc = auth.current().expect("checked above").clone();
+                        let name =
+                            acc.gamertag.clone().unwrap_or_else(|| acc.remark.clone());
                         ui.label(
-                            egui::RichText::new("Sign in to a Microsoft account")
+                            egui::RichText::new("Microsoft account")
+                                .font(egui::FontId::proportional(16.0))
                                 .strong()
-                                .size(16.5),
+                                .color(s.on_surface),
                         );
-                        ui.add_space(3.0);
-                        ui.label(
-                            egui::RichText::new(
-                                "You need to sign in with a Microsoft account to use the client.",
-                            )
-                            .size(13.5)
-                            .color(s.on_surface_variant),
-                        );
-                    });
-                });
-            });
-            let resp = ui.interact(
-                inner.response.rect,
-                ui.make_persistent_id("ms_account_card"),
-                egui::Sense::click(),
-            );
-            if resp.clicked() {
-                *nav = Tab::Accounts;
-            }
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-        } else {
-            let acc = auth.current().expect("checked above").clone();
-            let name = acc.gamertag.clone().unwrap_or_else(|| acc.remark.clone());
-            let inner = theme::card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
-                    theme::check_circle_icon(ui.painter(), rect, s.primary);
-                    ui.add_space(10.0);
-                    ui.vertical(|ui| {
-                        ui.label(
-                            egui::RichText::new("Microsoft account").strong().size(16.5),
-                        );
-                        ui.add_space(3.0);
+                        ui.add_space(5.0);
                         ui.label(
                             egui::RichText::new(format!(
-                                "Signed in as {name} — tap to manage accounts."
+                                "Signed in as {name}\nTap to manage your Microsoft account."
                             ))
-                            .size(13.5)
+                            .font(egui::FontId::proportional(14.5))
                             .color(s.on_surface_variant),
                         );
-                    });
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Sign in to a Microsoft account")
+                                .font(egui::FontId::proportional(16.0))
+                                .strong()
+                                .color(s.on_surface),
+                        );
+                        ui.add_space(5.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "You need to sign in with a Microsoft account\nto use the client.",
+                            )
+                            .font(egui::FontId::proportional(14.5))
+                            .color(s.on_surface_variant),
+                        );
+                    }
                 });
             });
-            let resp = ui.interact(
-                inner.response.rect,
-                ui.make_persistent_id("ms_account_card"),
-                egui::Sense::click(),
-            );
-            if resp.clicked() {
-                *nav = Tab::Accounts;
-            }
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
+        });
+        // Whole-card click → Accounts page (nibiru warning card is tappable
+        // in the reference).
+        let resp = ui.interact(
+            inner.response.rect,
+            ui.make_persistent_id("ms_account_card"),
+            egui::Sense::click(),
+        );
+        if resp.clicked() {
+            *nav = Tab::Accounts;
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
 
-        // --- Detected Application card ---
+        // --- Detected Application card (nibiru geometry) ---
+        ui.add_space(4.0); // card()'s own10 +4 =14 between cards
         theme::card(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
-                theme::grass_block_icon(ui.painter(), rect);
-                ui.add_space(12.0);
+            ui.set_min_height(70.0);
+            ui.horizontal_centered(|ui| {
+                if let Some(texture) = texture {
+                    ui.add(egui::Image::new((
+                        texture.id(),
+                        egui::vec2(42.0, 50.0),
+                    )));
+                } else {
+                    let (icon_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(48.0, 54.0), egui::Sense::hover());
+                    theme::grass_block_icon(ui.painter(), icon_rect);
+                }
+                ui.add_space(16.0);
                 ui.vertical(|ui| {
                     ui.label(
-                        egui::RichText::new("Detected Application").strong().size(16.5),
+                        egui::RichText::new("Detected Application")
+                            .font(egui::FontId::proportional(16.0))
+                            .strong()
+                            .color(s.on_surface),
                     );
-                    ui.add_space(4.0);
+                    ui.add_space(3.0);
                     ui.label(
                         egui::RichText::new(format!(
                             "Minecraft ({})",
                             crate::mc_detect::MINECRAFT_PACKAGE
                         ))
+                        .font(egui::FontId::proportional(15.0))
                         .strong()
-                        .size(15.0),
+                        .color(s.on_surface),
                     );
-                    ui.add_space(3.0);
+                    ui.add_space(5.0);
                     match mc_version.map(str::trim).filter(|v| !v.is_empty()) {
                         Some(version) => {
                             ui.label(
                                 egui::RichText::new(format!("Current Version: v{version}"))
-                                    .size(13.5)
+                                    .font(egui::FontId::proportional(14.0))
                                     .color(s.on_surface_variant),
                             );
-                            ui.add_space(2.0);
                             ui.label(
                                 egui::RichText::new(format!(
                                     "Recommended Version: v{}",
                                     mc_auth::CLIENT_VERSION
                                 ))
-                                .size(13.5)
+                                .font(egui::FontId::proportional(14.0))
                                 .color(s.on_surface_variant),
                             );
                         }
                         None => {
                             ui.label(
                                 egui::RichText::new("Minecraft is not installed")
-                                    .size(13.5)
+                                    .font(egui::FontId::proportional(14.0))
                                     .color(s.error),
                             );
                         }
@@ -299,105 +286,28 @@ impl DashState {
             });
         });
 
-        // --- Inline connection status / error ---
+        // --- Inline connection status / error (nibiru message slot) ---
         if !self.error.is_empty() {
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.add_space(18.0);
-                ui.label(
-                    egui::RichText::new(self.error.clone())
-                        .size(13.5)
-                        .color(s.error),
-                );
-            });
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new(self.error.clone())
+                    .size(13.0)
+                    .color(s.error),
+            );
         }
         let status = engine.status();
         if status.state == EngineState::Running {
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.add_space(18.0);
-                let target = if status.server.is_empty() {
-                    "the configured server".to_string()
-                } else {
-                    format!("{}:{}", status.server, status.server_port)
-                };
-                ui.label(
-                    egui::RichText::new(format!("Relay running — forwarding to {target}"))
-                        .size(13.5)
-                        .color(s.primary),
-                );
-            });
+            ui.add_space(6.0);
+            let target = if status.server.is_empty() {
+                "the configured server".to_string()
+            } else {
+                format!("{}:{}", status.server, status.server_port)
+            };
+            ui.label(
+                egui::RichText::new(format!("Relay running — forwarding to {target}"))
+                    .size(13.0)
+                    .color(s.primary),
+            );
         }
-
-        // --- Floating Connect button ---
-        // Positioned with pure math relative to the content panel (whose
-        // bottom edge is the top of the bottom navigation bar), so it
-        // always floats just above the navigation on every screen size.
-        let running = status.state == EngineState::Running;
-        let (text, fill, fg) = if self.busy {
-            (
-                if running { "Stopping…" } else { "Connecting…" },
-                s.surface_container_high,
-                s.primary,
-            )
-        } else if running {
-            ("Disconnect", s.tertiary_container, s.on_tertiary_container)
-        } else {
-            ("Connect", s.primary_container, s.on_primary_container)
-        };
-
-        let panel = ui.max_rect();
-        let galley = ui.ctx().fonts(|f| {
-            f.layout_no_wrap(text.to_string(), egui::FontId::proportional(15.5), fg)
-        });
-        let fab_w = (20.0 + 24.0 + 10.0 + galley.size().x + 20.0).max(150.0);
-        let fab_h = 52.0;
-        let (fx, fy) = gui_layout::fab_top_left(panel.right(), panel.bottom(), fab_w, fab_h);
-
-        egui::Area::new(egui::Id::new("fab"))
-            .fixed_pos(egui::pos2(fx, fy))
-            .show(ui.ctx(), |ui| {
-                let (rect, resp) =
-                    ui.allocate_exact_size(egui::vec2(fab_w, fab_h), egui::Sense::click());
-                let painter = ui.painter();
-                let bg = if resp.hovered() && !self.busy {
-                    egui::Color32::from_rgb(
-                        (fill.r() as u16 + 14).min(255) as u8,
-                        (fill.g() as u16 + 14).min(255) as u8,
-                        (fill.b() as u16 + 14).min(255) as u8,
-                    )
-                } else {
-                    fill
-                };
-                painter.rect_filled(rect, 26.0, bg);
-
-                let icon_rect = egui::Rect::from_center_size(
-                    egui::pos2(rect.left() + 20.0 + 12.0, rect.center().y),
-                    egui::vec2(24.0, 24.0),
-                );
-                if self.busy {
-                    let t = ui.input(|i| i.time) as f32;
-                    theme::spinner(painter, icon_rect, fg, t * 6.0);
-                } else {
-                    theme::chain_icon(painter, icon_rect, fg);
-                }
-                painter.galley(
-                    egui::pos2(
-                        rect.left() + 20.0 + 24.0 + 10.0,
-                        rect.center().y - galley.size().y / 2.0,
-                    ),
-                    galley,
-                    fg,
-                );
-
-                if resp.clicked() && !self.busy {
-                    if running {
-                        self.submit_stop(engine);
-                    } else {
-                        self.try_connect(engine, store, auth, mc_version);
-                    }
-                }
-                resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-            });
     }
 }
