@@ -13,10 +13,10 @@ use p384::ecdsa::SigningKey;
 use p384::pkcs8::{DecodePrivateKey, EncodePrivateKey};
 
 use crate::flow::{
-    build_chain_head, chain_request, device_code, entitlements, minecraft_login,
-    minecraft_profile, poll_token, refresh_tokens, xbox_user_token, xsts_authorize, PollOutcome,
-    CLIENT_ANDROID, RP_MC_SERVICES, RP_MULTIPLAYER,
+    build_chain_head, chain_request, device_code, parse_chain_identity, poll_token,
+    refresh_tokens, PollOutcome, CLIENT_ANDROID,
 };
+use crate::xbox::fetch_xbox_identity;
 use crate::store::{now_ms, Account, AccountSummary, Document, TokenBlob};
 use crate::{CHAIN_MAX_AGE_MS, CLIENT_VERSION};
 
@@ -189,96 +189,63 @@ impl AuthManager {
             }
         };
 
-        // Xbox Live → XSTS → Minecraft services → profile.
-        let xbl = match xbox_user_token(&tokens.access_token) {
-            Ok(x) => x,
+        // Xbox identity — ProtoHax style: a P-256 proof-key device token +
+        // signed SISU authorize (fallback: plain user-token RPS + XSTS),
+        // ending at an XSTS token for https://multiplayer.minecraft.net/.
+        // Deliberately NO Minecraft-services login: that endpoint only
+        // accepts the official app registration and rejects third-party
+        // flows with HTTP 403 "Invalid app registration".
+        let identity = match fetch_xbox_identity(&tokens.access_token) {
+            Ok(i) => i,
             Err(e) => return fail(e.message),
-        };
-        let xsts_mc = match xsts_authorize(&xbl.token, RP_MC_SERVICES) {
-            Ok(x) => x,
-            Err(e) => return fail(e.message),
-        };
-        let mc = match minecraft_login(&xsts_mc) {
-            Ok(m) => m,
-            Err(e) => return fail(e.message),
-        };
-        let profile = match minecraft_profile(&mc.access_token) {
-            Ok(p) => p,
-            Err(e) => return fail(e.message),
-        };
-        let owns = match entitlements(&mc.access_token) {
-            Ok(items) => items.into_iter().map(|e| e.name).collect(),
-            Err(_) => Vec::new(), // non-fatal: ownership display is best-effort
         };
 
-        // Best-effort Bedrock session chain (non-fatal: the account is
-        // still usable and the chain can be requested again later).
-        let mut client_key: Option<Vec<u8>> = None;
-        let mut chain: Option<Vec<String>> = None;
-        let mut chain_expires_ms = 0u64;
-        match xsts_authorize(&xbl.token, RP_MULTIPLAYER) {
-            Ok(xsts_mp) => {
-                let key = SigningKey::random(&mut rand::thread_rng());
-                match key.to_pkcs8_der() {
-                    Ok(der) => {
-                        let spki = match key_verifying_spki_b64(&key) {
-                            Ok(s) => s,
-                            Err(e) => return fail(e.message),
-                        };
-                        match chain_request(&xsts_mp, &spki, CLIENT_VERSION) {
-                            Ok(c) => {
-                                // Prove the head builds (self-signed ES384).
-                                match build_chain_head(&c, &key) {
-                                    Ok(_) => {
-                                        client_key = Some(der.as_bytes().to_vec());
-                                        chain = Some(c);
-                                        chain_expires_ms = now_ms() + CHAIN_MAX_AGE_MS;
-                                    }
-                                    Err(e) => {
-                                        let _ = tx.send(LoginUpdate::Polling(format!(
-                                            "session head failed: {}",
-                                            e.message
-                                        )));
-                                    }
-                                }
-                            }
-                            Err(e) => {
-                                let _ = tx.send(LoginUpdate::Polling(format!(
-                                    "session chain unavailable: {}",
-                                    e.message
-                                )));
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        let _ = tx.send(LoginUpdate::Polling(format!("key error: {e}")));
-                    }
-                }
-            }
-            Err(e) => {
-                let _ = tx.send(LoginUpdate::Polling(format!(
-                    "session XSTS unavailable: {}",
-                    e.message
-                )));
-            }
+        // Bedrock session chain — fatal: without it there is no identity to
+        // join servers with (ProtoHax treats the chain the same way).
+        let key = SigningKey::random(&mut rand::thread_rng());
+        let der = match key.to_pkcs8_der() {
+            Ok(d) => d,
+            Err(e) => return fail(format!("key error: {e}")),
+        };
+        let spki = match key_verifying_spki_b64(&key) {
+            Ok(s) => s,
+            Err(e) => return fail(e.message),
+        };
+        let chain = match chain_request(&identity.xsts, &spki, CLIENT_VERSION) {
+            Ok(c) => c,
+            Err(e) => return fail(format!("session chain: {}", e.message)),
+        };
+        // Prove the head builds (self-signed ES384) before storing.
+        if let Err(e) = build_chain_head(&chain, &key) {
+            return fail(format!("session head: {}", e.message));
         }
 
+        // Gamertag + UUID from the chain's extraData — exactly what
+        // ProtoHax's getUsernameFromChain reads; no profile endpoint.
+        let ident = match parse_chain_identity(&chain) {
+            Ok(i) => i,
+            Err(e) => return fail(format!("profile: {}", e.message)),
+        };
+
         let account = Account {
-            id: profile.id.clone(),
-            remark: profile.name.clone(),
+            id: ident.uuid.clone(),
+            remark: ident.display_name.clone(),
             device_type: "Android".into(),
             created_ms: now_ms(),
             last_used_ms: now_ms(),
-            profile: Some(profile),
-            owns,
+            profile: Some(crate::Profile {
+                id: ident.uuid,
+                name: ident.display_name,
+            }),
+            owns: Vec::new(),
             ms_expires_ms: now_ms() + tokens.expires_in.max(60) * 1000,
             ms: Some(tokens),
-            xbl: Some(xbl),
-            mc: Some(mc),
-            mc_expires_ms: now_ms() + 86_400_000,
-            client_key,
-            chain,
-            chain_expires_ms,
+            xbl: identity.user,
+            mc: None,
+            mc_expires_ms: 0,
+            client_key: Some(der.as_bytes().to_vec()),
+            chain: Some(chain),
+            chain_expires_ms: now_ms() + CHAIN_MAX_AGE_MS,
         };
 
         {
@@ -334,26 +301,9 @@ impl AuthManager {
             account.mc = None;
         }
 
-        if account.xbl.is_none() {
-            let access = account
-                .ms
-                .as_ref()
-                .map(|t| t.access_token.clone())
-                .ok_or_else(|| "no Microsoft token".to_string())?;
-            let xbl = xbox_user_token(&access)
-                .map_err(|e| format!("Xbox auth failed: {}", e.message))?;
-            account.xbl = Some(xbl);
-        }
-
-        if !account.mc_fresh() {
-            let xbl = account.xbl.clone().ok_or_else(|| "no Xbox token".to_string())?;
-            let xsts = xsts_authorize(&xbl.token, RP_MC_SERVICES)
-                .map_err(|e| format!("XSTS failed: {}", e.message))?;
-            let mc = minecraft_login(&xsts)
-                .map_err(|e| format!("Minecraft login failed: {}", e.message))?;
-            account.mc_expires_ms = now_ms() + mc.expires_in.max(60) * 1000;
-            account.mc = Some(mc);
-        }
+        // Xbox identity and the session chain are re-derived on demand in
+        // session_material — there is no Minecraft-services token to
+        // refresh (that login path is gone by design).
 
         self.commit(&account)?;
         Ok(account)
@@ -363,31 +313,34 @@ impl AuthManager {
     /// chain for our stored P-384 key, and the self-signed head.
     pub fn session_material(&self, id: &str) -> Result<SessionMaterial, String> {
         let mut account = self.ensure_fresh(id)?;
-        let gamertag = account
-            .profile
-            .as_ref()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| account.remark.clone());
-        let uuid = account
-            .profile
-            .as_ref()
-            .map(|p| p.id.clone())
-            .unwrap_or_default();
 
         if !account.chain_fresh() {
-            let xbl = account.xbl.clone().ok_or_else(|| "no Xbox token".to_string())?;
-            let xsts_mp = xsts_authorize(&xbl.token, RP_MULTIPLAYER)
-                .map_err(|e| format!("session XSTS failed: {}", e.message))?;
+            // ProtoHax's fetchIdentityToken → chain: fresh XSTS for the
+            // multiplayer RP straight from the Microsoft access token.
+            let access = account
+                .ms
+                .as_ref()
+                .map(|t| t.access_token.clone())
+                .ok_or_else(|| "no Microsoft token — refresh your account".to_string())?;
+            let identity = fetch_xbox_identity(&access).map_err(|e| e.message)?;
             let key = match account.client_key.as_ref() {
                 Some(der) => SigningKey::from_pkcs8_der(der)
                     .map_err(|e| format!("stored client key invalid: {e}"))?,
                 None => SigningKey::random(&mut rand::thread_rng()),
             };
             let spki = key_verifying_spki_b64(&key).map_err(|e| e.to_string())?;
-            let chain = chain_request(&xsts_mp, &spki, CLIENT_VERSION)
+            let chain = chain_request(&identity.xsts, &spki, CLIENT_VERSION)
                 .map_err(|e| format!("session chain failed: {}", e.message))?;
             // Validate the head builds before declaring the session ready.
             build_chain_head(&chain, &key).map_err(|e| format!("session head failed: {}", e.message))?;
+            // Keep the gamertag in step with the chain.
+            if let Ok(ident) = parse_chain_identity(&chain) {
+                account.remark = ident.display_name.clone();
+                account.profile = Some(crate::Profile {
+                    id: ident.uuid,
+                    name: ident.display_name,
+                });
+            }
             account.client_key = Some(
                 key.to_pkcs8_der()
                     .map_err(|e| format!("key encode: {e}"))?
@@ -399,6 +352,16 @@ impl AuthManager {
             self.commit(&account)?;
         }
 
+        let gamertag = account
+            .profile
+            .as_ref()
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| account.remark.clone());
+        let uuid = account
+            .profile
+            .as_ref()
+            .map(|p| p.id.clone())
+            .unwrap_or_default();
         let key = account
             .client_key
             .as_ref()

@@ -222,6 +222,13 @@ impl DashState {
         }
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            // Subtle elevation tint while the tappable card is hovered.
+            let overlay = ui.painter_at(inner.response.rect);
+            overlay.rect_filled(
+                inner.response.rect,
+                17.0,
+                theme::palette::TEXT.gamma_multiply(0.035),
+            );
         }
 
         // --- Detected Application card (nibiru geometry) ---

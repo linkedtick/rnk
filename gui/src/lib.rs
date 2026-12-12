@@ -129,23 +129,76 @@ impl RelayApp {
                         .strong()
                         .color(s.on_surface),
                 );
-                if self.overflow_open {
-                    // Inline dropdown (nibiru style): Servers + About.
-                    egui::Frame::none()
-                        .fill(theme::palette::CARD)
-                        .rounding(9.0)
-                        .inner_margin(egui::Margin::same(8.0))
-                        .show(ui, |ui| {
-                            ui.set_min_width(150.0);
-                            if theme::text_button(ui, "Servers").clicked() {
+                // Premium dropdown: fades/slides in without shifting the
+                // page (nibiru's ⋮ menu, animated).
+                let open_t = ui
+                    .ctx()
+                    .animate_bool(ui.id().with("overflow_menu"), self.overflow_open);
+                if open_t > 0.01 {
+                    let a = open_t;
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(172.0, 66.0),
+                        egui::Sense::hover(),
+                    );
+                    let p = ui.painter();
+                    p.rect_filled(
+                        rect,
+                        9.0,
+                        theme::with_alpha(theme::palette::CARD, a),
+                    );
+                    p.rect_stroke(
+                        rect,
+                        9.0,
+                        egui::Stroke::new(0.7, theme::with_alpha(s.outline_variant, a)),
+                    );
+                    for (i, label) in ["Servers", "About Nibiru"].iter().enumerate() {
+                        let row = egui::Rect::from_min_size(
+                            egui::pos2(
+                                rect.left() + 8.0,
+                                rect.top() + 9.0 + i as f32 * 24.0,
+                            ),
+                            egui::vec2(rect.width() - 16.0, 24.0),
+                        );
+                        let r = ui.interact(
+                            row,
+                            ui.id().with(("overflow_item", i)),
+                            egui::Sense::click(),
+                        );
+                        let hover = r.hovered();
+                        if hover {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            p.rect_filled(
+                                row,
+                                7.0,
+                                theme::with_alpha(
+                                    theme::palette::PURPLE.gamma_multiply(0.16),
+                                    a,
+                                ),
+                            );
+                        }
+                        p.text(
+                            row.left_center() + egui::vec2(8.0, 0.0),
+                            egui::Align2::LEFT_CENTER,
+                            *label,
+                            egui::FontId::proportional(13.5),
+                            theme::with_alpha(
+                                if hover {
+                                    theme::palette::TEXT
+                                } else {
+                                    s.on_surface_variant
+                                },
+                                a,
+                            ),
+                        );
+                        if r.clicked() {
+                            if i == 0 {
                                 self.tab = Tab::Servers;
-                                self.overflow_open = false;
-                            }
-                            if theme::text_button(ui, "About Nibiru").clicked() {
+                            } else {
                                 self.about_open = true;
-                                self.overflow_open = false;
                             }
-                        });
+                            self.overflow_open = false;
+                        }
+                    }
                 }
                 ui.add_space(12.0); // + card()'s10 =22 (nibiru spacing)
                 let texture = self.minecraft_texture.as_ref();
@@ -222,33 +275,67 @@ impl RelayApp {
                     let item_width = (ui.available_width()
                         - ui.spacing().item_spacing.x * 3.0)
                         / 4.0;
-                    for (tab, label) in tabs {
+                    let spacing = ui.spacing().item_spacing.x;
+                    let start_x = ui.cursor().left();
+                    let pill_y = ui.cursor().top() + 16.0;
+                    let ctx = ui.ctx().clone();
+
+                    // Premium motion: the pill *slides* between cells and
+                    // fades out when no tab in this row is selected
+                    // (Servers lives in the overflow menu).
+                    let selected_idx = tabs.iter().position(|(t, _)| *t == self.tab);
+                    let vis = ctx.animate_value_with_time(
+                        ui.id().with("nav_pill_vis"),
+                        if selected_idx.is_some() { 1.0 } else { 0.0 },
+                        0.18,
+                    );
+                    if vis > 0.01 {
+                        if let Some(idx) = selected_idx {
+                            let target_x = start_x
+                                + idx as f32 * (item_width + spacing)
+                                + item_width / 2.0;
+                            let cx = ctx.animate_value_with_time(
+                                ui.id().with("nav_pill_x"),
+                                target_x,
+                                0.18,
+                            );
+                            let pill = egui::Rect::from_center_size(
+                                egui::pos2(cx, pill_y),
+                                egui::vec2(gui_layout::PILL_W, gui_layout::PILL_H),
+                            );
+                            let rounding = egui::Rounding::same(20.0);
+                            ui.painter().rect_filled(
+                                pill.translate(egui::vec2(0.0, 2.0)),
+                                rounding,
+                                theme::with_alpha(theme::palette::PURPLE, 0.35 * vis),
+                            );
+                            ui.painter().rect_filled(
+                                pill,
+                                rounding,
+                                theme::with_alpha(theme::palette::PURPLE, vis),
+                            );
+                        }
+                    }
+
+                    for (i, (tab, label)) in tabs.iter().enumerate() {
                         let (item_rect, response) = ui.allocate_exact_size(
                             egui::vec2(item_width, 78.0),
                             egui::Sense::click(),
                         );
-                        let selected = self.tab == tab;
-                        let color = if selected {
-                            theme::palette::TEXT
-                        } else {
-                            theme::palette::SECONDARY
-                        };
-                        if selected {
-                            let pill = egui::Rect::from_center_size(
-                                egui::pos2(item_rect.center().x, item_rect.top() + 16.0),
-                                egui::vec2(gui_layout::PILL_W, gui_layout::PILL_H),
-                            );
-                            ui.painter().rect_filled(
-                                pill,
-                                egui::Rounding::same(20.0),
-                                theme::palette::PURPLE,
-                            );
-                        }
+                        let selected = self.tab == *tab;
+                        // Smooth colour crossfade when the selection moves.
+                        let t = ctx.animate_value_with_time(
+                            ui.id().with(("nav_tab_sel", i)),
+                            if selected { 1.0 } else { 0.0 },
+                            0.18,
+                        );
+                        let color =
+                            theme::lerp_color(theme::palette::SECONDARY, theme::palette::TEXT, t);
                         let icon_rect = egui::Rect::from_center_size(
                             egui::pos2(item_rect.center().x, item_rect.top() + 16.0),
                             egui::vec2(28.0, 28.0),
                         );
-                        theme::paint_tab_icon(ui.painter(), tab, icon_rect, color, selected);
+                        theme::paint_tab_icon(ui.painter(), *tab, icon_rect, color, selected);
                         ui.painter().text(
                             egui::pos2(item_rect.center().x, item_rect.top() + 44.0),
                             egui::Align2::CENTER_CENTER,
@@ -257,7 +344,7 @@ impl RelayApp {
                             color,
                         );
                         if response.clicked() {
-                            self.tab = tab;
+                            self.tab = *tab;
                             self.overflow_open = false;
                         }
                         response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -307,6 +394,15 @@ impl RelayApp {
                         egui::Sense::click(),
                     );
                     let painter = ui.painter();
+                    // Soft elevation under the button (Material depth cue).
+                    painter.rect_filled(
+                        egui::Rect::from_min_size(
+                            rect.min + egui::vec2(0.0, 3.0),
+                            rect.size(),
+                        ),
+                        egui::Rounding::same(17.0),
+                        egui::Color32::from_rgba_premultiplied(0, 0, 0, 60),
+                    );
                     let hovered = response.hovered() && !self.dash.busy;
                     let fill = if hovered {
                         egui::Color32::from_rgb(

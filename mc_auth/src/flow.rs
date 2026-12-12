@@ -34,10 +34,10 @@ pub struct AuthError {
 }
 
 impl AuthError {
-    fn msg(message: impl Into<String>) -> Self {
+    pub(crate) fn msg(message: impl Into<String>) -> Self {
         AuthError { message: message.into(), status: None }
     }
-    fn http(status: u16, message: impl Into<String>) -> Self {
+    pub(crate) fn http(status: u16, message: impl Into<String>) -> Self {
         AuthError { message: message.into(), status: Some(status) }
     }
 }
@@ -49,7 +49,7 @@ impl std::fmt::Display for AuthError {
 }
 impl std::error::Error for AuthError {}
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(20))
         .user_agent(CLIENT_ANDROID.user_agent)
@@ -78,7 +78,7 @@ fn read_json_body(resp: ureq::Response) -> serde_json::Value {
 /// First ~240 chars of a response body, whitespace-collapsed — used when a
 /// server returns something we can't parse as JSON (HTML error page, empty
 /// body, …) so the UI never shows a blank error again.
-fn raw_excerpt(body: &str) -> String {
+pub(crate) fn raw_excerpt(body: &str) -> String {
     let collapsed: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {
         "<empty body>".into()
@@ -90,18 +90,18 @@ fn raw_excerpt(body: &str) -> String {
     }
 }
 
-/// Normalize the RPS ticket for `user.auth.xboxlive.com`:
-/// - plain MSA tokens from `login.live.com` are sent unprefixed;
-/// - `d=`-prefixed delegation-compact JWE tickets are rejected there with
-///   `X-Err: 00000005` and must travel as `t=` instead.
-fn normalize_rps_ticket(token: &str) -> String {
-    if let Some(rest) = token.strip_prefix("d=") {
-        if rest.split('.').count() == 5 {
-            return format!("t={rest}");
-        }
-        return rest.to_string();
-    }
-    token.to_string()
+/// Truncates arbitrary text to a safe excerpt (error bodies, page URLs).
+pub(crate) fn raw_excerpt_text(text: &str, max: usize) -> String {
+    text.chars().take(max).collect::<String>()
+}
+
+/// The RPS ticket ProtoHax/zuri/coelho send: always `t=`-prefixed, with a
+/// stray `d=` delegation prefix stripped first (`d=` is rejected by
+/// `user.auth.xboxlive.com` with `X-Err: 00000005`; `t=` and bare tokens
+/// are both accepted — verified against the live endpoint).
+pub(crate) fn rps_ticket(token: &str) -> String {
+    let bare = token.strip_prefix("d=").unwrap_or(token);
+    format!("t={bare}")
 }
 
 /// Map a failed JSON body's `error`/`error_description` to a message.
@@ -270,7 +270,7 @@ pub fn xbox_user_token(ms_access_token: &str) -> Result<XblToken, AuthError> {
         "Properties": {
             "AuthMethod": "RPS",
             "SiteName": "user.auth.xboxlive.com",
-            "RpsTicket": normalize_rps_ticket(ms_access_token),
+            "RpsTicket": rps_ticket(ms_access_token),
         },
         "RelyingParty": "http://auth.xboxlive.com",
         "TokenType": "JWT",
@@ -589,6 +589,59 @@ pub fn chain_request(
     }
 }
 
+/// Player identity carried by the Bedrock session chain's `extraData`
+/// (ProtoHax reads `displayName` the same way).
+#[derive(Debug, Clone)]
+pub struct ChainIdentity {
+    pub display_name: String,
+    pub uuid: String,
+}
+
+fn decode_jwt_payload(segment: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    if let Ok(raw) = engine.decode(segment) {
+        return Some(raw);
+    }
+    // Some encoders pad; retry with standard-alphabet padding restored.
+    let mut padded = segment.to_string();
+    while padded.len() % 4 != 0 {
+        padded.push('=');
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(&padded)
+        .ok()
+}
+
+/// Extracts `{ displayName, identity }` from the first chain JWT that
+/// carries `extraData`.
+pub fn parse_chain_identity(chain: &[String]) -> Result<ChainIdentity, AuthError> {
+    for jwt in chain {
+        let Some(payload) = jwt.split('.').nth(1) else {
+            continue;
+        };
+        let Some(raw) = decode_jwt_payload(payload) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        if let Some(extra) = v.get("extraData") {
+            let display = extra.get("displayName").and_then(|d| d.as_str()).unwrap_or("");
+            let uuid = extra.get("identity").and_then(|d| d.as_str()).unwrap_or("");
+            if !display.is_empty() && !uuid.is_empty() {
+                return Ok(ChainIdentity {
+                    display_name: display.to_string(),
+                    uuid: uuid.to_string(),
+                });
+            }
+        }
+    }
+    Err(AuthError::msg(
+        "the session chain carries no player identity (no Xbox profile?)",
+    ))
+}
+
 fn b64url(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
@@ -653,14 +706,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rps_ticket_normalization() {
-        // Plain live.com tokens travel unprefixed.
-        assert_eq!(normalize_rps_ticket("Ew0AAAabc"), "Ew0AAAabc");
-        // A stray d= prefix on a standard JWT is stripped.
-        assert_eq!(normalize_rps_ticket("d=eyJhbGciOiJSUzI1NiJ9.aa.bb"), "eyJhbGciOiJSUzI1NiJ9.aa.bb");
-        // Delegation-compact JWE (five parts) must travel as t=.
+    fn rps_ticket_format() {
+        // ProtoHax/zuri style: always t= prefixed.
+        assert_eq!(rps_ticket("Ew0AAAabc"), "t=Ew0AAAabc");
+        // A stray d= delegation prefix is stripped first (never d= reaches
+        // the endpoint; d= is rejected with X-Err:00000005).
+        assert_eq!(rps_ticket("d=eyJhbGciOiJSUzI1NiJ9.aa.bb"), "t=eyJhbGciOiJSUzI1NiJ9.aa.bb");
         assert_eq!(
-            normalize_rps_ticket("d=eyJhbGciOiJBMjU2S3cifQ.a.b.c.d"),
+            rps_ticket("d=eyJhbGciOiJBMjU2S3cifQ.a.b.c.d"),
             "t=eyJhbGciOiJBMjU2S3cifQ.a.b.c.d"
         );
     }
@@ -673,6 +726,18 @@ mod tests {
         assert_eq!(raw_excerpt(html), html);
         let long = "x".repeat(500);
         assert!(raw_excerpt(&long).chars().count() < 250);
+    }
+
+    #[test]
+    fn chain_identity_parsed() {
+        use base64::Engine;
+        let payload = br#"{"extraData":{"identity":"11111111-2222-4333-8444-555555555555","displayName":"Steve"}}"#;
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload);
+        let jwt = format!("eyJhbGciOiJFUzI1NiJ9.{b64}.sig");
+        let id = parse_chain_identity(&[jwt]).unwrap();
+        assert_eq!(id.display_name, "Steve");
+        assert_eq!(id.uuid, "11111111-2222-4333-8444-555555555555");
+        assert!(parse_chain_identity(&["not.a.jwt".into()]).is_err());
     }
 
     #[test]

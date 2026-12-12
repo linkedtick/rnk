@@ -198,7 +198,37 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui:
         .stroke(egui::Stroke::new(0.7, scheme().outline_variant))
         .rounding(17.0)
         .inner_margin(egui::Margin::same(16.0))
+        // Soft Material elevation — the premium depth cue.
+        .shadow(egui::Shadow {
+            offset: egui::vec2(0.0, 2.0),
+            blur: 10.0,
+            spread: 0.0,
+            color: egui::Color32::from_black_alpha(45),
+        })
         .show(ui, add)
+}
+
+/// Multiplies a color's alpha (premultiplied-safe) — used for fade-ins.
+pub fn with_alpha(c: egui::Color32, a: f32) -> egui::Color32 {
+    let a = a.clamp(0.0, 1.0);
+    egui::Color32::from_rgba_premultiplied(
+        ((c.r() as f32) * a) as u8,
+        ((c.g() as f32) * a) as u8,
+        ((c.b() as f32) * a) as u8,
+        ((c.a() as f32) * a) as u8,
+    )
+}
+
+/// Linear RGB blend between two colors — smooth tab/pill transitions.
+pub fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    egui::Color32::from_rgba_premultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
 }
 
 /// Flat text button (transparent fill, secondary label; the global visuals
