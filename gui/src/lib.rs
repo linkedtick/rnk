@@ -558,16 +558,16 @@ impl eframe::App for RelayApp {
 
         // Modal: connect failures are impossible to miss — the reported
         // bug was a Connect button that "does nothing".
-        if let Some(err) = self.dash.error_dialog.clone() {
+        if let Some((title, body)) = self.dash.error_dialog.clone() {
             let mut open = true;
             let mut acknowledged = false;
-            egui::Window::new("Can't connect")
+            egui::Window::new(title)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .open(&mut open)
                 .show(ctx, |ui| {
-                    ui.label(egui::RichText::new(err).size(14.0));
+                    ui.label(egui::RichText::new(body).size(14.0));
                     ui.add_space(10.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if theme::tonal_button(ui, "OK").clicked() {

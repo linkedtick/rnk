@@ -1,0 +1,44 @@
+# On-demand reachability probe for a specific Bedrock server: real RakNet
+# unconnected ping + open-connection handshake, published as step
+# annotations (readable without downloading job logs). Run it with:
+#   gh workflow run probe.yml -f probe_host=<host-or-ip> [-f probe_port=19132]
+name: Real-server probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      probe_host:
+        description: "Bedrock host or IP to probe (e.g. a server that failed Test)"
+        required: true
+        type: string
+      probe_port:
+        description: "UDP port to probe"
+        required: false
+        default: "19132"
+        type: string
+
+jobs:
+  probe:
+    name: Ping + handshake probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Probe target
+        env:
+          MC_NET_REAL_PROBE: "1"
+          MC_NET_PROBE_HOST: ${{ inputs.probe_host }}
+          MC_NET_PROBE_PORT: ${{ inputs.probe_port }}
+          MC_NET_PROBE_OUT: /tmp/probe-results.txt
+        run: |
+          (cd mc_net && cargo test real_server_probe -- --nocapture) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/probe.log || true
+          if [ -s /tmp/probe-results.txt ]; then
+            while IFS= read -r line; do echo "::notice::PROBE $line"; done < /tmp/probe-results.txt
+          else
+            echo "::warning::probe produced no results"
+          fi

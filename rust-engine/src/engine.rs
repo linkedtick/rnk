@@ -47,6 +47,11 @@ pub struct Snapshot {
     pub bytes_in: u64,
     pub bytes_out: u64,
     pub uptime_ms: u64,
+    /// Someone is bound to the Bedrock LAN port (:19132) and answering
+    /// discovery pings — required for Friends → LAN Games to list us.
+    pub lan_port_bound: bool,
+    /// The Wi-Fi multicast group (224.0.2.60) was joined successfully.
+    pub lan_multicast_joined: bool,
     pub error: Option<String>,
 }
 
@@ -61,6 +66,8 @@ struct Core {
     started_at: Option<Instant>,
     clients: HashSet<SocketAddr>,
     error: Option<String>,
+    lan_port_bound: bool,
+    lan_multicast_joined: bool,
 }
 
 /// Per-packet counters and the last client, updated with relaxed atomics.
@@ -142,6 +149,8 @@ impl RelayEngine {
                     bytes_in: self.counters.bytes_in.load(Ordering::Relaxed),
                     bytes_out: self.counters.bytes_out.load(Ordering::Relaxed),
                     uptime_ms: 0,
+                    lan_port_bound: false,
+                    lan_multicast_joined: false,
                     error: Some("engine state poisoned".into()),
                 }
             }
@@ -160,6 +169,8 @@ impl RelayEngine {
                 .started_at
                 .map(|t| t.elapsed().as_millis() as u64)
                 .unwrap_or(0),
+            lan_port_bound: guard.lan_port_bound,
+            lan_multicast_joined: guard.lan_multicast_joined,
             error: guard.error.clone(),
         }
     }
@@ -202,6 +213,8 @@ impl RelayEngine {
             }
             guard.state = EngineState::Starting;
             guard.error = None;
+            guard.lan_port_bound = false;
+            guard.lan_multicast_joined = false;
             guard.server = host.to_string();
             guard.server_port = port;
             guard.local_port = local_port;
@@ -215,6 +228,72 @@ impl RelayEngine {
         self.counters.last_v4.store(0, Ordering::Relaxed);
 
         self.stop.store(false, Ordering::SeqCst);
+
+        // LAN discovery must be established SYNCHRONOUSLY so the status
+        // snapshot tells the truth the moment the engine reports Running:
+        // whichever socket owns :19132 also joins Bedrock's multicast
+        // group (a socket bound to the port without joining the group
+        // never sees multicast pings — broadcast only).
+        let mut lan_port_bound = local_port == protocol::DEFAULT_PORT;
+        let mut lan_multicast_joined = false;
+        let join_group = |sock: &UdpSocket| {
+            sock.join_multicast_v4(
+                &Ipv4Addr::from(protocol::LAN_MULTICAST_GROUP),
+                &Ipv4Addr::UNSPECIFIED,
+            )
+        };
+        if local_port == protocol::DEFAULT_PORT {
+            match join_group(&local) {
+                Ok(()) => {
+                    lan_multicast_joined = true;
+                    logs().push(
+                        "info",
+                        "relay",
+                        format!("LAN multicast group joined on :{local_port} (game port)"),
+                    );
+                }
+                Err(e) => logs().push(
+                    "warn",
+                    "relay",
+                    format!("LAN multicast join failed ({e}); broadcast pings still answered"),
+                ),
+            }
+        }
+        let mut lan_sock: Option<UdpSocket> = None;
+        if local_port != protocol::DEFAULT_PORT {
+            match UdpSocket::bind(("0.0.0.0", protocol::DEFAULT_PORT)) {
+                Ok(sock) => {
+                    let _ = sock.set_read_timeout(Some(READ_TIMEOUT));
+                    match join_group(&sock) {
+                        Ok(()) => lan_multicast_joined = true,
+                        Err(e) => logs().push(
+                            "warn",
+                            "relay",
+                            format!("LAN multicast join failed ({e}); broadcast pings still answered"),
+                        ),
+                    }
+                    lan_port_bound = true;
+                    logs().push(
+                        "info",
+                        "relay",
+                        format!(
+                            "LAN advertisement on :{} → local :{local_port} ({})",
+                            protocol::DEFAULT_PORT,
+                            protocol::RELAY_MOTD_NAME
+                        ),
+                    );
+                    lan_sock = Some(sock);
+                }
+                Err(e) => logs().push(
+                    "warn",
+                    "relay",
+                    format!(
+                        "LAN advertisement unavailable (cannot bind :{}: {e})",
+                        protocol::DEFAULT_PORT
+                    ),
+                ),
+            }
+        }
 
         let local = Arc::new(local);
         let upstream = Arc::new(upstream);
@@ -348,50 +427,17 @@ impl RelayEngine {
             })
             .map_err(|e| format!("cannot spawn relay thread: {}", e))?;
 
-        // Thread C: LAN advertisement on the Bedrock LAN port when the
-        // forwarder itself is not bound there — answers multicast and
-        // broadcast unconnected pings with a pong pointing at local_port.
+        // Thread C: answers multicast/broadcast unconnected pings on the
+        // pre-bound LAN socket with a pong pointing at local_port. The
+        // socket was bound + group-joined synchronously in start() so the
+        // status snapshot is accurate before Running is reported.
         let mut lan_advertiser: Option<JoinHandle<()>> = None;
-        if local_port != protocol::DEFAULT_PORT {
+        if let Some(sock) = lan_sock {
             let stop_c = Arc::clone(&self.stop);
             let game_port = local_port;
             lan_advertiser = thread::Builder::new()
                 .name("relay-lan".into())
                 .spawn(move || {
-                    let sock = match UdpSocket::bind(("0.0.0.0", protocol::DEFAULT_PORT)) {
-                        Ok(s) => s,
-                        Err(e) => {
-                            logs().push(
-                                "warn",
-                                "relay",
-                                format!(
-                                    "LAN advertisement unavailable (cannot bind :{}: {e})",
-                                    protocol::DEFAULT_PORT
-                                ),
-                            );
-                            return;
-                        }
-                    };
-                    let _ = sock.set_read_timeout(Some(READ_TIMEOUT));
-                    if let Err(e) = sock.join_multicast_v4(
-                        &Ipv4Addr::from(protocol::LAN_MULTICAST_GROUP),
-                        &Ipv4Addr::UNSPECIFIED,
-                    ) {
-                        logs().push(
-                            "warn",
-                            "relay",
-                            format!("LAN multicast join failed ({e}); broadcast pings still answered"),
-                        );
-                    }
-                    logs().push(
-                        "info",
-                        "relay",
-                        format!(
-                            "LAN advertisement on :{} → local :{game_port} ({})",
-                            protocol::DEFAULT_PORT,
-                            protocol::RELAY_MOTD_NAME
-                        ),
-                    );
                     let mut buf = [0u8; 2048];
                     while !stop_c.load(Ordering::Relaxed) {
                         match sock.recv_from(&mut buf) {
@@ -441,6 +487,8 @@ impl RelayEngine {
                 .map_err(|_| "engine state poisoned".to_string())?;
             guard.state = EngineState::Running;
             guard.started_at = Some(Instant::now());
+            guard.lan_port_bound = lan_port_bound;
+            guard.lan_multicast_joined = lan_multicast_joined;
         }
 
         logs().push(

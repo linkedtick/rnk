@@ -67,16 +67,19 @@ impl NetUi {
     }
 
     /// Async single-server ping (host resolved inside the runtime) with
-    /// measured RTT; the latest ping wins.
+    /// measured RTT; the latest ping wins. Tries every resolved address
+    /// (IPv4 first) within a shared budget, then uses a full RakNet
+    /// handshake as a second opinion so "no pong" never looks like a
+    /// black box: if the handshake answers, the server is reachable.
     pub fn start_ping(&mut self, key: String, host: String, port: u16) {
         let (tx, rx) = mpsc::channel();
         self.ping_rx = Some(rx);
         self.rt.spawn(async move {
-            let addr = tokio::net::lookup_host((host.as_str(), port))
+            let resolved: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
                 .await
-                .ok()
-                .and_then(|mut it| it.next());
-            let Some(addr) = addr else {
+                .map(|it| it.collect())
+                .unwrap_or_default();
+            if resolved.is_empty() {
                 relay_engine::log_warn!("net", "ping: cannot resolve {host}:{port}");
                 let _ = tx.send((
                     key,
@@ -86,27 +89,76 @@ impl NetUi {
                     },
                 ));
                 return;
-            };
-            relay_engine::log_info!("net", "ping → {addr} (RakNet unconnected ping)");
-            let result = match mc_net::ping_server(addr, Duration::from_millis(2500)).await {
-                Ok(ping) => {
-                    let text = match &ping.info {
-                        Some(i) if !i.name.is_empty() => format!(
-                            "{} ms — {} ({}/{})",
-                            ping.rtt_ms, i.name, i.players, i.max_players
-                        ),
-                        Some(i) => format!("{} ms — {} players online", ping.rtt_ms, i.players),
-                        None => format!("{} ms — pong", ping.rtt_ms),
-                    };
-                    relay_engine::log_info!("net", "ping {addr} ok: {text}");
-                    PingResult { ok: true, text }
+            }
+            // IPv4 first (Bedrock is v4-centric), dedup, cap the fan-out.
+            let mut addrs = resolved;
+            addrs.sort_by_key(|a| if a.is_ipv4() { 0u8 } else { 1 });
+            addrs.dedup();
+            addrs.truncate(4);
+
+            // Shared budget so N addresses never multiply the wait.
+            let per = Duration::from_millis(
+                (5_000u128 / addrs.len() as u128).max(1_500) as u64,
+            );
+            let addr_list = addrs
+                .iter()
+                .map(|a| a.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            relay_engine::log_info!(
+                "net",
+                "ping → {addr_list} (RakNet unconnected ping, {} address(es), {} ms each)",
+                addrs.len(),
+                per.as_millis()
+            );
+
+            let mut last_err = String::new();
+            for addr in &addrs {
+                match mc_net::ping_server(*addr, per).await {
+                    Ok(ping) => {
+                        let text = match &ping.info {
+                            Some(i) if !i.name.is_empty() => format!(
+                                "{} ms — {} ({}/{})",
+                                ping.rtt_ms, i.name, i.players, i.max_players
+                            ),
+                            Some(i) => {
+                                format!("{} ms — {} players online", ping.rtt_ms, i.players)
+                            }
+                            None => format!("{} ms — pong", ping.rtt_ms),
+                        };
+                        relay_engine::log_info!("net", "ping {addr} ok: {text}");
+                        let _ = tx.send((key, PingResult { ok: true, text }));
+                        return;
+                    }
+                    Err(e) => {
+                        relay_engine::log_warn!("net", "ping {addr} failed: {e}");
+                        last_err = format!("{addr}: {e}");
+                    }
                 }
-                Err(e) => {
-                    relay_engine::log_warn!("net", "ping {addr} failed: {e}");
-                    PingResult { ok: false, text: e }
+            }
+
+            // Second opinion: a full open-connection handshake. Many
+            // firewalls/panels drop unconnected pings while still
+            // forwarding real connection attempts — if the handshake is
+            // answered the server IS reachable and joinable.
+            let probe_addr = addrs[0];
+            relay_engine::log_info!("net", "ping: no pong — trying RakNet handshake with {probe_addr}");
+            let started = std::time::Instant::now();
+            match mc_net::connect_probe(probe_addr, Duration::from_millis(2500)).await {
+                Ok(_) => {
+                    let text = format!(
+                        "server reachable — RakNet handshake answered in {} ms (unconnected ping not answered)",
+                        started.elapsed().as_millis()
+                    );
+                    relay_engine::log_info!("net", "ping probe: {text}");
+                    let _ = tx.send((key, PingResult { ok: true, text }));
                 }
-            };
-            let _ = tx.send((key, result));
+                Err(pe) => {
+                    let text = format!("{last_err}; handshake also got no reply ({pe})");
+                    relay_engine::log_warn!("net", "ping probe: {text}");
+                    let _ = tx.send((key, PingResult { ok: false, text }));
+                }
+            }
         });
     }
 

@@ -171,40 +171,105 @@ fn describe(env: &mut jni::JNIEnv, step: &str) -> String {
 /// join the relay's LAN entry.
 pub fn launch_minecraft() -> Result<(), String> {
     with_activity(|env, activity| {
-        let intent_cls = env
-            .find_class("android/content/Intent")
-            .map_err(|_| describe(env, "find android.content.Intent"))?;
-        let intent = env
-            .new_object(&intent_cls, "()V", &[])
-            .map_err(|_| describe(env, "new Intent"))?;
+        // Canonical path: let PackageManager build the exact MAIN +
+        // LAUNCHER intent with the component already resolved. This is
+        // what launcher apps use and avoids any intent-resolution
+        // ambiguity (the previous hand-built intent only produced a
+        // silent log line when it failed).
+        let intent = {
+            let pm = env
+                .call_method(
+                    activity,
+                    "getPackageManager",
+                    "()Landroid/content/pm/PackageManager;",
+                    &[],
+                )
+                .map_err(|_| describe(env, "getPackageManager"))?
+                .l()
+                .map_err(|e| format!("getPackageManager: {e}"))?;
+            if pm.is_null() {
+                return Err("PackageManager unavailable".into());
+            }
+            let pkg = env
+                .new_string(MINECRAFT_PACKAGE)
+                .map_err(|e| format!("string: {e}"))?;
+            let pkg_obj: jni::objects::JObject = pkg.into();
+            let launched = env.call_method(
+                &pm,
+                "getLaunchIntentForPackage",
+                "(Ljava/lang/String;)Landroid/content/Intent;",
+                &[jni::objects::JValue::Object(&pkg_obj)],
+            );
+            match launched {
+                Ok(v) => {
+                    let obj = v
+                        .l()
+                        .map_err(|e| format!("getLaunchIntentForPackage: {e}"))?;
+                    if !obj.is_null() {
+                        Some(obj)
+                    } else {
+                        None // not visible / no launcher activity
+                    }
+                }
+                Err(e) => {
+                    let msg = describe(env, "getLaunchIntentForPackage");
+                    relay_engine::log_warn!("mc_detect", "{msg} (jni: {e})");
+                    None
+                }
+            }
+        };
 
-        let pkg = env
-            .new_string(MINECRAFT_PACKAGE)
-            .map_err(|e| format!("string: {e}"))?;
-        let pkg_obj: jni::objects::JObject = pkg.into();
-        env.call_method(
-            &intent,
-            "setPackage",
-            "(Ljava/lang/String;)Landroid/content/Intent;",
-            &[jni::objects::JValue::Object(&pkg_obj)],
-        )
-        .map_err(|_| describe(env, "Intent.setPackage"))?;
+        // Fallback: hand-built MAIN intent pinned to the package.
+        let intent = match intent {
+            Some(i) => i,
+            None => {
+                let intent_cls = env
+                    .find_class("android/content/Intent")
+                    .map_err(|_| describe(env, "find android.content.Intent"))?;
+                let intent = env
+                    .new_object(&intent_cls, "()V", &[])
+                    .map_err(|_| describe(env, "new Intent"))?;
+                let pkg = env
+                    .new_string(MINECRAFT_PACKAGE)
+                    .map_err(|e| format!("string: {e}"))?;
+                let pkg_obj: jni::objects::JObject = pkg.into();
+                env.call_method(
+                    &intent,
+                    "setPackage",
+                    "(Ljava/lang/String;)Landroid/content/Intent;",
+                    &[jni::objects::JValue::Object(&pkg_obj)],
+                )
+                .map_err(|_| describe(env, "Intent.setPackage"))?;
+                let action = env
+                    .new_string("android.intent.action.MAIN")
+                    .map_err(|e| format!("string: {e}"))?;
+                let action_obj: jni::objects::JObject = action.into();
+                env.call_method(
+                    &intent,
+                    "setAction",
+                    "(Ljava/lang/String;)Landroid/content/Intent;",
+                    &[jni::objects::JValue::Object(&action_obj)],
+                )
+                .map_err(|_| describe(env, "Intent.setAction"))?;
+                env.call_method(
+                    &intent,
+                    "addCategory",
+                    "(Ljava/lang/String;)Landroid/content/Intent;",
+                    &[jni::objects::JValue::Object(&{
+                        let c = env
+                            .new_string("android.intent.category.LAUNCHER")
+                            .map_err(|e| format!("string: {e}"))?;
+                        let c_obj: jni::objects::JObject = c.into();
+                        c_obj
+                    })],
+                )
+                .map_err(|_| describe(env, "Intent.addCategory"))?;
+                intent
+            }
+        };
 
-        let action = env
-            .new_string("android.intent.action.MAIN")
-            .map_err(|e| format!("string: {e}"))?;
-        let action_obj: jni::objects::JObject = action.into();
-        env.call_method(
-            &intent,
-            "setAction",
-            "(Ljava/lang/String;)Landroid/content/Intent;",
-            &[jni::objects::JValue::Object(&action_obj)],
-        )
-        .map_err(|_| describe(env, "Intent.setAction"))?;
-
-        // FLAG_ACTIVITY_NEW_TASK — required when starting from a non-
-        // activity context (we always have the Activity, but the launcher
-        // semantics match the home-screen tap with it).
+        // FLAG_ACTIVITY_NEW_TASK — required when starting from a
+        // non-activity (Application) context; harmless from an Activity.
         env.call_method(
             &intent,
             "addFlags",
@@ -220,6 +285,7 @@ pub fn launch_minecraft() -> Result<(), String> {
             &[jni::objects::JValue::Object(&intent)],
         )
         .map_err(|_| describe(env, "startActivity"))?;
+        relay_engine::log_info!("mc_detect", "Minecraft launch intent sent");
         Ok(())
     })
 }
@@ -231,6 +297,17 @@ thread_local! {
     /// the engine op worker acquires/releases it on).
     static MULTICAST_LOCK: std::cell::RefCell<Option<jni::objects::GlobalRef>> =
         std::cell::RefCell::new(None);
+}
+
+/// Process-wide truth about the Wi-Fi multicast lock, readable from the
+/// render thread — the Dashboard surfaces this because without the lock
+/// Android silently drops the multicast pings Minecraft's LAN list needs.
+static MULTICAST_LOCK_HELD: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the Wi-Fi multicast lock is currently held.
+pub fn multicast_lock_held() -> bool {
+    MULTICAST_LOCK_HELD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Acquires the Android Wi-Fi multicast lock — without it the driver drops
@@ -280,12 +357,14 @@ pub fn acquire_multicast_lock() -> Result<(), String> {
             .new_global_ref(&lock)
             .map_err(|e| format!("global ref: {e}"))?;
         MULTICAST_LOCK.with(|l| *l.borrow_mut() = Some(global));
+        MULTICAST_LOCK_HELD.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     })
 }
 
 /// Releases the multicast lock (no-op when not held).
 pub fn release_multicast_lock() {
+    MULTICAST_LOCK_HELD.store(false, std::sync::atomic::Ordering::Relaxed);
     let Some(lock) = MULTICAST_LOCK.with(|l| l.borrow_mut().take()) else {
         return;
     };

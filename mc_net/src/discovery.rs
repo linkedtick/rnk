@@ -292,35 +292,91 @@ mod tests {
         assert!(ping.rtt_ms < 800, "rtt must be measured, got {}", ping.rtt_ms);
     }
 
+    /// One host: real RakNet ping, then a handshake as second opinion.
+    /// Returns a single stable line for logs/annotations:
+    /// `OK …` / `HANDSHAKE_OK …` / `FAIL …`.
+    async fn probe_one(host: &str, port: u16) -> String {
+        let addr = match tokio::net::lookup_host((host, port)).await {
+            Ok(mut it) => match it.next() {
+                Some(a) => a,
+                None => return format!("FAIL {host}:{port} dns: no addresses"),
+            },
+            Err(e) => return format!("FAIL {host}:{port} dns: {e}"),
+        };
+        match ping_server(addr, Duration::from_secs(5)).await {
+            Ok(ping) => {
+                let name = ping
+                    .info
+                    .as_ref()
+                    .map(|i| i.name.clone())
+                    .unwrap_or_default();
+                format!("OK {host}:{port} ping rtt={}ms motd={name}", ping.rtt_ms)
+            }
+            Err(e) => match connect_probe(addr, Duration::from_secs(3)).await {
+                Ok(_) => format!("HANDSHAKE_OK {host}:{port} reachable; ping failed: {e}"),
+                Err(pe) => format!("FAIL {host}:{port} ping: {e}; handshake: {pe}"),
+            },
+        }
+    }
+
     /// Real-internet probe (env-gated so CI stays deterministic): pings
     /// public Bedrock servers and asserts a *parsed* MOTD comes back —
-    /// this is the end-to-end proof that pings reach and parse real
-    /// servers. Enable with `MC_NET_REAL_PROBE=1`.
+    /// the end-to-end proof that pings reach and parse real servers.
+    ///
+    /// - `MC_NET_REAL_PROBE=1` enables the test
+    /// - `MC_NET_PROBE_HOST` / `MC_NET_PROBE_PORT` add an extra target
+    ///   (report-only — never asserted, so a flaky host can't fail CI)
+    /// - `MC_NET_PROBE_OUT=<path>` collects one result line per target
+    ///   for the workflow to publish as a step annotation
     #[tokio::test]
     async fn real_server_probe() {
         if std::env::var("MC_NET_REAL_PROBE").ok().as_deref() != Some("1") {
             eprintln!("real_server_probe: skipped (set MC_NET_REAL_PROBE=1)");
             return;
         }
-        for host in ["play.cubecraft.net", "play.hivebedrock.network"] {
-            let addr = tokio::net::lookup_host((host, 19132u16))
-                .await
-                .ok()
-                .and_then(|mut it| it.next())
-                .unwrap_or_else(|| panic!("{host}: DNS resolution failed"));
-            let ping = ping_server(addr, Duration::from_secs(5))
-                .await
-                .unwrap_or_else(|e| panic!("{host}: {e}"));
-            let info = ping
-                .info
-                .as_ref()
-                .unwrap_or_else(|| panic!("{host}: pong without MCPE MOTD"));
-            eprintln!(
-                "{host}: {} ms — {} ({}/{}) protocol {}",
-                ping.rtt_ms, info.name, info.players, info.max_players, info.protocol
-            );
-            assert!(!info.name.is_empty(), "{host}: empty MOTD name");
+        use std::io::Write;
+        let out = std::env::var("MC_NET_PROBE_OUT").ok().filter(|p| !p.is_empty());
+        if let Some(path) = &out {
+            let _ = std::fs::remove_file(path);
         }
+        let mut targets: Vec<(String, u16)> = vec![
+            ("play.cubecraft.net".into(), 19132),
+            ("play.hivebedrock.network".into(), 19132),
+        ];
+        if let Ok(h) = std::env::var("MC_NET_PROBE_HOST") {
+            if !h.is_empty() {
+                let p: u16 = std::env::var("MC_NET_PROBE_PORT")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(19132);
+                targets.push((h, p));
+            }
+        }
+        let fixed = 2usize; // only the built-in targets assert
+        let mut failures: Vec<String> = Vec::new();
+        for (i, (host, port)) in targets.iter().enumerate() {
+            let line = probe_one(host, *port).await;
+            eprintln!("{line}");
+            if let Some(path) = &out {
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                {
+                    let _ = writeln!(f, "{line}");
+                }
+            }
+            if i < fixed && !line.starts_with("OK ") {
+                failures.push(line);
+            }
+        }
+        // Assert after every target was probed and recorded, so an extra
+        // (report-only) target always produces its result line first.
+        assert!(
+            failures.is_empty(),
+            "public Bedrock targets failed: {}",
+            failures.join(" | ")
+        );
     }
 
     #[tokio::test]

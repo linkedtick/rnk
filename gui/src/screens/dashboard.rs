@@ -21,9 +21,9 @@ pub struct DashState {
     pub busy: bool,
     /// Last connection error, shown inline on the Dashboard.
     pub error: String,
-    /// The same error as a modal dialog — a Connect button that silently
-    /// does nothing was the reported bug.
-    pub error_dialog: Option<String>,
+    /// A modal dialog (title, body) — a Connect button that silently
+    /// does nothing was the reported bug; launch failures surface here.
+    pub error_dialog: Option<(String, String)>,
 }
 
 impl DashState {
@@ -31,7 +31,7 @@ impl DashState {
     fn fail(&mut self, msg: impl Into<String>) {
         let msg = msg.into();
         self.error = msg.clone();
-        self.error_dialog = Some(msg);
+        self.error_dialog = Some(("Can't connect".into(), msg));
     }
 
     pub fn load_target(&mut self, host: String, port: u16, local_port: u16) {
@@ -46,12 +46,23 @@ impl DashState {
         match op {
             OpDone::Start(Ok(())) => {
                 self.error.clear();
+                self.error_dialog = None;
                 // The relay and its LAN entry are live — bring Minecraft up
                 // so the game is ready on the Friends → LAN Games list.
                 match crate::mc_detect::launch_minecraft() {
                     Ok(()) => relay_engine::log_info!("gui", "Minecraft launched"),
                     Err(e) => {
-                        relay_engine::log_warn!("gui", "could not launch Minecraft: {e}")
+                        relay_engine::log_warn!("gui", "could not launch Minecraft: {e}");
+                        // The relay IS running — say so instead of only
+                        // logging (the report was "Connect did nothing").
+                        self.error_dialog = Some((
+                            "Relay is running".into(),
+                            format!(
+                                "The relay started, but Minecraft couldn't be opened \
+                                 automatically:\n{e}\n\nOpen Minecraft from your home \
+                                 screen — the LAN entry appears under Friends → LAN Games."
+                            ),
+                        ));
                     }
                 }
             }
@@ -339,6 +350,33 @@ impl DashState {
                 .size(13.0)
                 .color(s.primary),
             );
+
+            // LAN readiness — everything that previously only existed in
+            // the Logs ring, surfaced where the user actually looks.
+            let mut problems: Vec<&str> = Vec::new();
+            if !status.lan_port_bound {
+                problems.push("advertisement not running on :19132");
+            }
+            if !status.lan_multicast_joined {
+                problems.push("multicast group not joined");
+            }
+            if !crate::mc_detect::multicast_lock_held() {
+                problems.push("Wi-Fi multicast lock unavailable");
+            }
+            ui.add_space(4.0);
+            if problems.is_empty() {
+                ui.label(
+                    egui::RichText::new("LAN advertisement active on :19132 — ready for Friends → LAN Games")
+                        .size(13.0)
+                        .color(s.on_surface_variant),
+                );
+            } else {
+                ui.label(
+                    egui::RichText::new(format!("LAN discovery may fail: {}", problems.join(", ")))
+                        .size(13.0)
+                        .color(theme::palette::WARNING),
+                );
+            }
         }
     }
 }

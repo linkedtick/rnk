@@ -98,9 +98,16 @@ jobs:
 
       - name: Real-server ping probe (public Bedrock servers, tolerant)
         continue-on-error: true
+        env:
+          MC_NET_REAL_PROBE: "1"
+          MC_NET_PROBE_OUT: /tmp/probe-results.txt
         run: |
-          (cd mc_net && MC_NET_REAL_PROBE=1 cargo test real_server_probe -- --nocapture) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/real-probe.log || true
-          echo "::notice::real-server probe finished (tolerant step)"
+          (cd mc_net && cargo test real_server_probe -- --nocapture) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee /tmp/real-probe.log || true
+          if [ -s /tmp/probe-results.txt ]; then
+            while IFS= read -r line; do echo "::notice::PROBE $line"; done < /tmp/probe-results.txt
+          else
+            echo "::warning::real-server probe produced no results"
+          fi
 
       - name: Microsoft device-code live probe (notice)
         run: |
