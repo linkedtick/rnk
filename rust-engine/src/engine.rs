@@ -374,8 +374,8 @@ impl RelayEngine {
                     };
                     let _ = sock.set_read_timeout(Some(READ_TIMEOUT));
                     if let Err(e) = sock.join_multicast_v4(
-                        Ipv4Addr::from(protocol::LAN_MULTICAST_GROUP),
-                        Ipv4Addr::UNSPECIFIED,
+                        &Ipv4Addr::from(protocol::LAN_MULTICAST_GROUP),
+                        &Ipv4Addr::UNSPECIFIED,
                     ) {
                         logs().push(
                             "warn",
