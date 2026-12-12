@@ -104,7 +104,9 @@ mod tests {
             let s = bottom_stack(w, h);
             assert!(s.content_bottom > 0.0, "content bottom on {w}x{h}");
             assert_eq!(s.content_bottom, s.strip_top);
-            assert!(s.strip_top > s.nav_top, "strip above nav on {w}x{h}");
+            // y grows downward: the strip sits above the nav, so its top
+            // edge has the smaller y coordinate.
+            assert!(s.strip_top < s.nav_top, "strip above nav on {w}x{h}");
             assert!(s.nav_top >= NAV_HEIGHT, "nav fits on {w}x{h}");
             // The whole bottom stack leaves room for the cards above it.
             assert!(
