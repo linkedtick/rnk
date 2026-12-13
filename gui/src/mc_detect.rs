@@ -353,6 +353,63 @@ pub fn open_url(url: &str) -> Result<(), String> {
     })
 }
 
+/// Opens Android's "Display over other apps" settings for this package so
+/// the user can grant the overlay permission the floating button needs.
+/// Desktop builds return `Err`.
+pub fn open_overlay_settings() -> Result<(), String> {
+    with_activity(|env, activity| {
+        let uri_cls = env
+            .find_class("android/net/Uri")
+            .map_err(|_| describe(env, "Uri class"))?;
+        let pkg = env
+            .new_string("package:com.bedrockrelay.client")
+            .map_err(|e| format!("string: {e}"))?;
+        let pkg_obj: jni::objects::JObject = pkg.into();
+        let uri = env
+            .call_static_method(
+                uri_cls,
+                "parse",
+                "(Ljava/lang/String;)Landroid/net/Uri;",
+                &[jni::objects::JValue::Object(&pkg_obj)],
+            )
+            .map_err(|_| describe(env, "Uri.parse"))?
+            .l()
+            .map_err(|e| format!("Uri.parse: {e}"))?;
+        let intent_cls = env
+            .find_class("android/content/Intent")
+            .map_err(|_| describe(env, "Intent class"))?;
+        let action = env
+            .new_string("android.settings.action.MANAGE_OVERLAY_PERMISSION")
+            .map_err(|e| format!("string: {e}"))?;
+        let action_obj: jni::objects::JObject = action.into();
+        let intent = env
+            .new_object(
+                intent_cls,
+                "(Ljava/lang/String;Landroid/net/Uri;)V",
+                &[
+                    jni::objects::JValue::Object(&action_obj),
+                    jni::objects::JValue::Object(&uri),
+                ],
+            )
+            .map_err(|_| describe(env, "Intent.<init>"))?;
+        env.call_method(
+            &intent,
+            "addFlags",
+            "(I)Landroid/content/Intent;",
+            &[jni::objects::JValue::Int(0x1000_0000)],
+        )
+        .map_err(|_| describe(env, "Intent.addFlags"))?;
+        env.call_method(
+            activity,
+            "startActivity",
+            "(Landroid/content/Intent;)V",
+            &[jni::objects::JValue::Object(&intent)],
+        )
+        .map_err(|_| describe(env, "startActivity"))?;
+        Ok(())
+    })
+}
+
 // ------------------------------------------------------- multicast lock
 
 thread_local! {

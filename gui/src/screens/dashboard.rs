@@ -170,6 +170,7 @@ impl DashState {
             wake_lock: store.settings.wake_lock,
             lan_advertise: store.settings.lan_advertise,
             ping_log: store.settings.ping_log,
+            mc_version: store.settings.target_version.clone(),
         }) {
             self.busy = false;
             self.fail("Engine busy — try again.");

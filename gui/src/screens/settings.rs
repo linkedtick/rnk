@@ -94,6 +94,39 @@ impl SettingsState {
             |_ui| {},
         );
 
+        // Target Minecraft version
+        self.row(
+            ui,
+            "Target Minecraft version",
+            "Version the relay advertises. Only 1.21.111.1 and 1.26.66.1 are supported.",
+            |ui| {
+                let mut changed = false;
+                for v in ["1.21.111.1", "1.26.66.1"] {
+                    if ui
+                        .selectable_value(&mut store.settings.target_version, v.to_string(), v)
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                }
+                if changed {
+                    store.save_settings();
+                }
+            },
+        );
+
+        // Floating overlay above Minecraft (one-tap access)
+        self.row(
+            ui,
+            "Floating overlay",
+            "Shows a small \"M\" button above other apps (needs \"Display over other apps\" permission).",
+            |ui| {
+                if ui.button("Open permission settings").clicked() {
+                    let _ = crate::mc_detect::open_overlay_settings();
+                }
+            },
+        );
+
         // About
         self.row(
             ui,

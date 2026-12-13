@@ -291,7 +291,13 @@ impl RelayEngine {
     /// datagram to `host:port`, returning replies to the sending client.
     /// While running it also answers RakNet LAN pings so Minecraft's
     /// Friends → LAN Games list shows this relay.
-    pub fn start(&self, host: &str, port: u16, local_port: u16) -> Result<(), String> {
+    pub fn start(&self, host: &str, port: u16, local_port: u16, mc_version: &str) -> Result<(), String> {
+        let mc_version = if mc_version.is_empty() {
+            protocol::MINECRAFT_VERSION
+        } else {
+            mc_version
+        };
+        let mc_protocol = protocol::protocol_for(mc_version);
         // Resolve the upstream address first — a DNS failure must not bind.
         let upstream_addr = {
             let target = format!("{}:{}", host, port);
@@ -442,6 +448,8 @@ impl RelayEngine {
         let counters_a = Arc::clone(&self.counters);
         let lan_suppressed_a = lan_suppressed;
         let ping_log_a = ping_log;
+        let mc_protocol_a = mc_protocol;
+        let mc_version_a = mc_version.to_string();
         let local_a = Arc::clone(&local);
         let upstream_a = Arc::clone(&upstream);
         let client_to_upstream = thread::Builder::new()
@@ -483,7 +491,12 @@ impl RelayEngine {
                                     );
                                 }
                                 if !lan_suppressed_a {
-                                    let pong = protocol::build_lan_pong(echo, local_port);
+                                    let pong = protocol::build_lan_pong(
+                                        echo,
+                                        local_port,
+                                        mc_protocol_a,
+                                        &mc_version_a,
+                                    );
                                     let _ = local_a.send_to(&pong, from);
                                 }
                                 continue;
@@ -606,6 +619,8 @@ impl RelayEngine {
             let counters_c = Arc::clone(&self.counters);
             let lan_suppressed_c = lan_suppressed;
             let ping_log_c = ping_log;
+            let mc_protocol_c = mc_protocol;
+            let mc_version_c = mc_version.to_string();
             let game_port = local_port;
             lan_advertiser = thread::Builder::new()
                 .name("relay-lan".into())
@@ -652,7 +667,12 @@ impl RelayEngine {
                                         );
                                     }
                                     if !lan_suppressed_c {
-                                        let pong = protocol::build_lan_pong(echo, game_port);
+                                        let pong = protocol::build_lan_pong(
+                                            echo,
+                                            game_port,
+                                            mc_protocol_c,
+                                            &mc_version_c,
+                                        );
                                         let _ = sock.send_to(&pong, from);
                                     }
                                 } else if !counters_c
@@ -728,8 +748,8 @@ impl RelayEngine {
                         t.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 0x8000_0000_0000_0000
                     };
                     let server_data = nethernet::build_server_data(
-                        protocol::PROTOCOL_VERSION as i32,
-                        protocol::MINECRAFT_VERSION,
+                        mc_protocol as i32,
+                        mc_version,
                         &format!("{network_id:016x}"),
                     );
                     let stop_d = Arc::clone(&self.stop);
@@ -852,8 +872,16 @@ impl RelayEngine {
                 local_port,
                 host,
                 port,
-                protocol::MINECRAFT_VERSION,
-                protocol::PROTOCOL_VERSION
+                mc_version,
+                mc_protocol
+            ),
+        );
+        logs().push(
+            "info",
+            "relay",
+            format!(
+                "JOIN: open Minecraft -> Servers -> Add Server -> 127.0.0.1 : {} (RakNet, custom IP path)",
+                local_port
             ),
         );
 

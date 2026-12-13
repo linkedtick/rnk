@@ -91,7 +91,7 @@ pub extern "system" fn Java_com_bedrockrelay_client_engine_NativeEngineBridge_na
         Ok(g) => g,
         Err(_) => return error_reply(&mut env, "engine state poisoned"),
     };
-    match engine.start(&host, port as u16, local_port as u16) {
+    match engine.start(&host, port as u16, local_port as u16, protocol::MINECRAFT_VERSION) {
         Ok(()) => reply(&mut env, json!({ "ok": true })),
         Err(message) => {
             logging::logs().push("error", "engine", format!("start failed: {}", message));

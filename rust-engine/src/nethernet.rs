@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn response_parses_as_wellformed_packet() {
-        let data = build_server_data(2225, "1.26.66", "deadbeefdeadbeef");
+        let data = build_server_data(2225, "1.26.66.1", "deadbeefdeadbeef");
         let wire = build_response(0x1111_2222_3333_4444, &data);
         let payload = decrypt_wire(&wire).expect("response must decrypt");
         let declared = read_u16(&payload[..2]).unwrap() as usize;
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn server_data_v7_layout() {
-        let data = build_server_data(2225, "1.26.66", "aabb");
+        let data = build_server_data(2225, "1.26.66.1", "aabb");
         assert_eq!(data[0], 7, "layout version");
         // ServerName "BedrockRelay"
         assert_eq!(data[1], 12);
@@ -283,8 +283,8 @@ mod tests {
         let zigzag = if v & 1 == 0 { (v >> 1) as i32 } else { (!((v >> 1)) as i32) };
         assert_eq!(zigzag, 2225, "protocol roundtrip");
         // Version string
-        assert_eq!(data[i], 8);
-        assert_eq!(&data[i + 1..i + 9], b"1.26.66");
+        assert_eq!(data[i], 9);
+        assert_eq!(&data[i + 1..i + 10], b"1.26.66.1");
     }
 
     #[test]

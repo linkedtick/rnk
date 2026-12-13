@@ -1,7 +1,7 @@
 //! Protocol constants for Minecraft Bedrock 1.26.66 (protocol 2225).
 
 /// Target Minecraft Bedrock version this client is built for.
-pub const MINECRAFT_VERSION: &str = "1.26.66";
+pub const MINECRAFT_VERSION: &str = "1.26.66.1";
 
 /// RakNet protocol number advertised by Minecraft 1.26.66.
 pub const PROTOCOL_VERSION: u32 = 2225;
@@ -49,12 +49,16 @@ pub fn parse_lan_ping(payload: &[u8]) -> Option<i64> {
 /// Builds the unconnected pong that makes Minecraft list this relay under
 /// Friends → LAN Games: `0x1c | time | guid | MAGIC | len | MCPE;…`.
 ///
+/// `protocol` and `version` are the target Minecraft version's protocol
+/// number and version string, so the advertised LAN card matches the
+/// installed game instead of always reporting 1.26.66.1.
+///
 /// The wire layout (guid before magic, big-endian length-prefixed string)
 /// is the real RakNet/Bedrock format, verified against pmmp/RakLib,
 /// CloudburstMC/Network and go-raknet.
-pub fn build_lan_pong(echo_time: i64, game_port: u16) -> Vec<u8> {
+pub fn build_lan_pong(echo_time: i64, game_port: u16, protocol: u32, version: &str) -> Vec<u8> {
     let motd = format!(
-        "MCPE;{RELAY_MOTD_NAME};{PROTOCOL_VERSION};{MINECRAFT_VERSION};0;10;{};Relay;Survival;1;{game_port};",
+        "MCPE;{RELAY_MOTD_NAME};{protocol};{version};0;10;{};Relay;Survival;1;{game_port};",
         RELAY_SERVER_GUID
     );
     let mut out = Vec::with_capacity(35 + motd.len());
@@ -65,6 +69,18 @@ pub fn build_lan_pong(echo_time: i64, game_port: u16) -> Vec<u8> {
     out.extend_from_slice(&(motd.len() as u16).to_be_bytes());
     out.extend_from_slice(motd.as_bytes());
     out
+}
+
+/// Minecraft versions this relay can advertise. Only these two are
+/// supported, per the client's requirement.
+pub const SUPPORTED_VERSIONS: &[&str] = &["1.21.111.1", "1.26.66.1"];
+
+/// Protocol number for a supported Minecraft version string.
+pub fn protocol_for(version: &str) -> u32 {
+    match version {
+        "1.21.111.1" => 844,
+        _ => 2225,
+    }
 }
 
 /// Parses the Bedrock status string carried by a RakNet pong:
