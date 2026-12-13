@@ -92,7 +92,7 @@ impl RelayApp {
             auth,
             net,
             logs_ui: screens::logs::LogsState::default(),
-            settings_ui: screens::settings::SettingsState,
+            settings_ui: screens::settings::SettingsState::default(),
             about_open: false,
             overflow_open: false,
             modules_open: false,
@@ -140,6 +140,26 @@ impl RelayApp {
                             self.overflow_open = !self.overflow_open;
                         }
                         resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+
+                        // One-tap shortcut to the Modules (ProtoHax-style)
+                        // menu, so it does not take two taps through the
+                        // overflow menu.
+                        let (mrect, mresp) =
+                            ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::click());
+                        let mc = mrect.center();
+                        ui.painter().rect_filled(mrect, 8.0, s.primary_container);
+                        ui.painter().text(
+                            mc,
+                            egui::Align2::CENTER_CENTER,
+                            "M",
+                            egui::FontId::proportional(16.0),
+                            s.on_primary_container,
+                        );
+                        if mresp.clicked() {
+                            self.modules_open = true;
+                            self.module_expanded = None;
+                        }
+                        mresp.on_hover_cursor(egui::CursorIcon::PointingHand);
                     });
                 });
                 ui.add_space(12.0);
