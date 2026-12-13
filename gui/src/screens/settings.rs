@@ -94,6 +94,27 @@ impl SettingsState {
             |_ui| {},
         );
 
+        // Target Minecraft version
+        self.row(
+            ui,
+            "Target Minecraft version",
+            "Version the relay advertises. Only 1.21.111.1 and 1.26.66.1 are supported.",
+            |ui| {
+                let mut changed = false;
+                for v in ["1.21.111.1", "1.26.66.1"] {
+                    if ui
+                        .selectable_value(&mut store.settings.target_version, v.to_string(), v)
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                }
+                if changed {
+                    store.save_settings();
+                }
+            },
+        );
+
         // About
         self.row(
             ui,

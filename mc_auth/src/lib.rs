@@ -40,4 +40,4 @@ pub const CHAIN_MAX_AGE_MS: u64 = 4 * 60 * 60 * 1000;
 
 /// Game version reported in the `Client-Version` header of the session
 /// request (must match `relay_engine::protocol::MINECRAFT_VERSION`).
-pub const CLIENT_VERSION: &str = "1.26.66";
+pub const CLIENT_VERSION: &str = "1.26.66.1";

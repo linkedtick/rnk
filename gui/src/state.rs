@@ -63,10 +63,20 @@ pub struct Settings {
     /// Log every answered LAN ping with its source address.
     #[serde(default)]
     pub ping_log: bool,
+    /// Target Minecraft version the relay advertises for (1.21.111.1 or 1.26.66.1).
+    #[serde(default = "default_version")]
+    pub target_version: String,
+    /// Log chat messages seen on the relayed connection.
+    #[serde(default)]
+    pub chat_log: bool,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_version() -> String {
+    "1.26.66.1".to_string()
 }
 
 impl Default for Settings {
@@ -85,6 +95,8 @@ impl Default for Settings {
             multicast_lock: true,
             lan_advertise: true,
             ping_log: false,
+            target_version: "1.26.66.1".to_string(),
+            chat_log: false,
         }
     }
 }

@@ -42,6 +42,11 @@ pub const MODULES: &[ModuleDef] = &[
         category: "Minecraft",
         name: "Auto-launch Minecraft",
     },
+    ModuleDef {
+        id: "chat_log",
+        category: "Chat",
+        name: "Log chat messages",
+    },
 ];
 
 /// Unique categories in registry order (the rail tabs).
@@ -63,6 +68,7 @@ pub fn get(settings: &Settings, id: &str) -> bool {
         "wake_lock" => settings.wake_lock,
         "ping_log" => settings.ping_log,
         "auto_launch" => settings.auto_launch,
+        "chat_log" => settings.chat_log,
         _ => false,
     }
 }
@@ -75,6 +81,7 @@ pub fn set(settings: &mut Settings, id: &str, value: bool) {
         "wake_lock" => settings.wake_lock = value,
         "ping_log" => settings.ping_log = value,
         "auto_launch" => settings.auto_launch = value,
+        "chat_log" => settings.chat_log = value,
         _ => {}
     }
 }
