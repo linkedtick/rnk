@@ -92,7 +92,7 @@ impl RelayApp {
             auth,
             net,
             logs_ui: screens::logs::LogsState::default(),
-            settings_ui: screens::settings::SettingsState::default(),
+            settings_ui: screens::settings::SettingsState,
             about_open: false,
             overflow_open: false,
             modules_open: false,
