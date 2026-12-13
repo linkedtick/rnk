@@ -32,6 +32,8 @@ pub enum Op {
         lan_advertise: bool,
         /// Modules: log every answered LAN ping.
         ping_log: bool,
+        /// Target Minecraft version string (1.21.111.1 or 1.26.66.1).
+        mc_version: String,
     },
     Stop,
     Ping { host: String, port: u16 },
@@ -66,6 +68,7 @@ impl EngineHandle {
                             wake_lock,
                             lan_advertise,
                             ping_log,
+                            mc_version,
                         } => {
                             // Android drops multicast traffic without the
                             // Wi-Fi multicast lock — hold it for the LAN
@@ -84,7 +87,7 @@ impl EngineHandle {
                                 }
                             }
                             engine().set_lan_options(lan_advertise, ping_log);
-                            let result = engine().start(&host, port, local_port);
+                            let result = engine().start(&host, port, local_port, &mc_version);
                             if result.is_err() {
                                 crate::mc_detect::release_multicast_lock();
                                 crate::mc_detect::release_wake_lock();
