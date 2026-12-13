@@ -856,6 +856,14 @@ impl RelayEngine {
                 protocol::PROTOCOL_VERSION
             ),
         );
+        logs().push(
+            "info",
+            "relay",
+            format!(
+                "JOIN: open Minecraft -> Servers -> Add Server -> 127.0.0.1 : {} (RakNet, custom IP path)",
+                local_port
+            ),
+        );
 
         // LAN self-test: emulate Minecraft's own discovery query (multicast
         // AND broadcast to :19132) once the responders are up. The result
