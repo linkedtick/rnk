@@ -8,6 +8,8 @@
     <!-- Wi-Fi multicast: the relay answers Bedrock's LAN discovery pings
          (Friends → LAN Games) and the Servers scan listens for them. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_MULTICAST_STATE" />
+    <!-- Floating overlay button above other apps (click GUI access). -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- Package visibility (Android11+): read the installed Minecraft
          version through PackageManager for the Detected Application card. -->
@@ -23,9 +25,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.BedrockRelay">
 
-        <!-- Entire UI is Rust: NativeActivity loads libgui.so (gui crate). -->
+        <!-- Entire UI is Rust: MainActivity (NativeActivity subclass) loads
+             libgui.so (gui crate) and starts the overlay service. -->
         <activity
-            android:name="android.app.NativeActivity"
+            android:name="com.bedrockrelay.client.MainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <meta-data
@@ -36,6 +39,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name="com.bedrockrelay.client.OverlayService"
+            android:exported="false" />
     </application>
 
 </manifest>

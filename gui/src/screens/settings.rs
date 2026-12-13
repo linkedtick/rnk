@@ -115,6 +115,18 @@ impl SettingsState {
             },
         );
 
+        // Floating overlay above Minecraft (one-tap access)
+        self.row(
+            ui,
+            "Floating overlay",
+            "Shows a small \"M\" button above other apps (needs \"Display over other apps\" permission).",
+            |ui| {
+                if ui.button("Open permission settings").clicked() {
+                    let _ = crate::mc_detect::open_overlay_settings();
+                }
+            },
+        );
+
         // About
         self.row(
             ui,
