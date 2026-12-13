@@ -283,8 +283,8 @@ mod tests {
         let zigzag = if v & 1 == 0 { (v >> 1) as i32 } else { (!((v >> 1)) as i32) };
         assert_eq!(zigzag, 2225, "protocol roundtrip");
         // Version string
-        assert_eq!(data[i], 8);
-        assert_eq!(&data[i + 1..i + 9], b"1.26.66");
+        assert_eq!(data[i], 7);
+        assert_eq!(&data[i + 1..i + 8], b"1.26.66");
     }
 
     #[test]
