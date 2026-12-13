@@ -67,6 +67,18 @@ pub fn build_lan_pong(echo_time: i64, game_port: u16) -> Vec<u8> {
     out
 }
 
+/// Minecraft versions this relay can advertise. Only these two are
+/// supported, per the client's requirement.
+pub const SUPPORTED_VERSIONS: &[&str] = &["1.21.111.1", "1.26.66.1"];
+
+/// Protocol number for a supported Minecraft version string.
+pub fn protocol_for(version: &str) -> u32 {
+    match version {
+        "1.21.111.1" => 844,
+        _ => 2225,
+    }
+}
+
 /// Parses the Bedrock status string carried by a RakNet pong:
 /// `MCPE;motd;protocol;version;online;max;guid;sub-motd;...`
 pub fn parse_pong_status(payload: &[u8]) -> Option<(String, String)> {
